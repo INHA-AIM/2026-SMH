@@ -82,3 +82,17 @@ def test_bad_segment_and_duplicate_alias(tmp_path):
     (bag/'sample.db3').symlink_to('../outside.db3')
     with pytest.raises(ValueError):
         list(replay.records(bag))
+
+
+def test_comparison_refuses_shifted_time_axis(tmp_path):
+    from compare_replays import compare
+    a, b = tmp_path/'a', tmp_path/'b'
+    for directory in (a, b):
+        directory.mkdir()
+        (directory/'summary.json').write_text(json.dumps(
+            dict(session='same', route='in', stride=1, frames=1)))
+        (directory/'predicted.csv').write_text('frame,stamp_ns\n0,23\n')
+    assert len(compare([a, b])) == 2
+    (b/'predicted.csv').write_text('frame,stamp_ns\n0,24\n')
+    with pytest.raises(ValueError, match='timestamps'):
+        compare([a, b])
