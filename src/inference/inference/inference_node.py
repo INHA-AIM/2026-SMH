@@ -52,6 +52,15 @@ def get_default_vehicle_config_path() -> str:
     raise FileNotFoundError('src/config/vehicle_config.yaml')
 
 
+def validate_motion_config(config) -> None:
+    """Refuse old competition profiles that can move through a missing path."""
+    if not (config.require_green_to_start and config.green_confirm_frames >= 3
+            and config.stop_on_red and config.stop_on_aruco
+            and config.path_lost_stop_frames == 1 and config.fork_path_hold_frames == 0
+            and config.mask_occlusion_hold_frames == 0 and 0 < config.command_watchdog_sec <= 0.65):
+        raise ValueError('Real motion requires the bench stop conditions in profiles.real')
+
+
 class InferenceNode(Node):
     def __init__(self):
         super().__init__('inference_node')
@@ -123,6 +132,8 @@ class InferenceNode(Node):
             route_mode=route_mode,
             profile=planner_profile,
         )
+        if self.real and enabled:
+            validate_motion_config(planner_config)
         self.latest_command = pipeline.ControlCommand(
             steering=self.steer_trim,
             throttle=0.0,

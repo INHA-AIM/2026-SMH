@@ -206,3 +206,16 @@ def test_new_green_required_after_camera_fault(ros):
             assert node.planner._green_frames == 1
     finally:
         node.destroy_node()
+
+
+def test_real_motion_rejects_old_stop_policy():
+    from dataclasses import replace
+    from inference.inference_node import validate_motion_config
+    real = load_planner_config(profile='real')
+    validate_motion_config(real)
+    for change in (dict(require_green_to_start=False), dict(green_confirm_frames=1),
+                   dict(stop_on_aruco=False), dict(stop_on_red=False),
+                   dict(command_watchdog_sec=float('nan')), dict(command_watchdog_sec=15),
+                   dict(fork_path_hold_frames=1), dict(path_lost_stop_frames=3)):
+        with pytest.raises(ValueError):
+            validate_motion_config(replace(real, **change))

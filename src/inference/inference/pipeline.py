@@ -33,7 +33,7 @@ def default_planner_config_path() -> Path:
         candidate = parent / 'config' / 'main_planner.yaml'
         if candidate.is_file():
             return candidate
-    return Path('/home/topst/2026-SMH/config/main_planner.yaml')
+    raise FileNotFoundError('config/main_planner.yaml')
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:

@@ -35,7 +35,7 @@ def get_vehicle_config_path() -> str:
     candidate = base_path / 'src' / 'config' / 'vehicle_config.yaml'
     if candidate.exists():
       return str(candidate)
-  return '/home/topst/2026-SMH/src/config/vehicle_config.yaml'
+  raise FileNotFoundError('src/config/vehicle_config.yaml')
 
 
 def get_planner_config_path() -> str:
@@ -43,7 +43,7 @@ def get_planner_config_path() -> str:
     candidate = base_path / 'config' / 'main_planner.yaml'
     if candidate.exists():
       return str(candidate)
-  return '/home/topst/2026-SMH/config/main_planner.yaml'
+  raise FileNotFoundError('config/main_planner.yaml')
 
 
 def _viz_settings(viz: str) -> tuple[bool, str]:
