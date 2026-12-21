@@ -140,12 +140,18 @@ python3 scripts/vision_tune/capture_camera.py --out data/captures/sim
 
 실차 수동 주행 bag을 **Gazebo 없이** 재생하며 PNG를 뽑는다.
 
-| alias | bag 폴더 | 의미 |
-|-------|----------|------|
-| `out` / `in` | `bags/out_course` · `in_course` | 구 카메라 (07-11) |
-| **`out_cam`** | `bags/out_cam_20260715` ← `data/bag_20260715_230145` | **신 카메라 OUT** |
-| **`in_cam`** | `bags/in_cam_20260715` ← `…230316` | 신 카메라 IN |
-| `sign_right` / `sign_left` | `…230515` / `…230601` | 우·좌회전 표지 |
+코스 이름으로 실행하면 컨테이너에서는 `/host_data/bags/`, 호스트에서는 저장소 기준 `../data/bags/` 아래의 세션을 읽는다.
+
+| 코스 이름 | 세션 폴더 | 내용 |
+|---|---|---|
+| `out` | `bag_20260711_144948` | 구 카메라 OUT |
+| `in` | `bag_20260711_150234` | 구 카메라 IN |
+| `out_cam` | `bag_20260715_230145` | 카메라 재설정 후 OUT |
+| `in_cam` | `bag_20260715_230316` | 카메라 재설정 후 IN |
+| `sign_right` | `bag_20260715_230515` | 우회전 표지 |
+| `sign_left` | `bag_20260715_230601` | 좌회전 표지 |
+
+코스 이름이 없는 세션은 `--bag /host_data/bags/bag_20260715_204143`처럼 경로를 지정한다.
 
 ```bash
 # 2026-smh-sim 안에서

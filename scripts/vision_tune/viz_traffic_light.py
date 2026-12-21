@@ -495,7 +495,7 @@ def main() -> int:
     src.add_argument(
         '--from-bag',
         choices=('in', 'out', 'out_cam', 'in_cam', 'sign_right', 'sign_left'),
-        help='course bag alias under bags/',
+        help='course alias for a session in data/bags/',
     )
     src.add_argument('--folder', type=Path, help='folder of camera PNG/JPG frames')
     ap.add_argument('--bag', type=Path, default=None, help='explicit rosbag2 directory')

@@ -2,7 +2,7 @@
 """Validate integrated OUT fork capture (moment tip + ego stretch) from bag.
 
 Sources (pick one):
-  --from-bag out     rosbag2 under bags/out_course (JPEG → Metric IPM BEV)
+  --from-bag out     rosbag2 under /host_data/bags/bag_20260711_144948 (JPEG → Metric IPM BEV)
   --from-bev PATH    pre-exported BEV mp4 (same bag, faster repeat)
   --folder PATH      stills under data/captures/from_bag/out
 

@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
 """Play IN/OUT course rosbag and hotkey-capture frames (Gazebo-free).
 
-Joystick bags live under ``bags/`` (copied into the workspace for the sim
-container). Default course aliases:
-
-  in        → bags/in_course          (old cam IN)
-  out       → bags/out_course         (old cam OUT)
-  out_cam   → bags/out_cam_20260715   (2026-07-15 카메라 재설정 OUT)
-  in_cam    → bags/in_cam_20260715    (2026-07-15 카메라 재설정 IN)
-  sign_right→ bags/sign_right_20260715
-  sign_left → bags/sign_left_20260715
+Course aliases use the same recordings on the host (../data/bags) and
+in the ROS container (/host_data/bags). Use --bag for other sessions.
 
 Examples (inside 2026-smh-sim after sourcing ROS):
 
   python3 scripts/vision_tune/capture_from_bag.py out_cam
   python3 scripts/vision_tune/capture_from_bag.py out_cam --dump-stride 15
   python3 scripts/vision_tune/capture_from_bag.py out --rate 0.4
-  python3 scripts/vision_tune/capture_from_bag.py --bag bags/out_cam_20260715 \\
+  python3 scripts/vision_tune/capture_from_bag.py --bag /host_data/bags/bag_20260715_230145 \\
       --out data/captures/from_bag/out_cam
 
 Keys (focus the player window):
@@ -64,24 +57,13 @@ PREVIEW_W = 640
 PREVIEW_H = 360
 CAMERA_TOPIC = '/camera/image/compressed'
 
-COURSE_BAGS: dict[str, Path] = {
-    'in': _REPO_ROOT / 'bags' / 'in_course',
-    'out': _REPO_ROOT / 'bags' / 'out_course',
-    # 2026-07-15 camera retune bags (copied under bags/).
-    'out_cam': _REPO_ROOT / 'bags' / 'out_cam_20260715',
-    'in_cam': _REPO_ROOT / 'bags' / 'in_cam_20260715',
-    'sign_right': _REPO_ROOT / 'bags' / 'sign_right_20260715',
-    'sign_left': _REPO_ROOT / 'bags' / 'sign_left_20260715',
-}
-
-# Optional monorepo mount (docker-compose: ../data → /host_data)
-HOST_DATA_ALIASES: dict[str, Path] = {
-    'in': Path('/host_data/bag_20260711_150234'),
-    'out': Path('/host_data/bag_20260711_144948'),
-    'out_cam': Path('/host_data/bag_20260715_230145'),
-    'in_cam': Path('/host_data/bag_20260715_230316'),
-    'sign_right': Path('/host_data/bag_20260715_230515'),
-    'sign_left': Path('/host_data/bag_20260715_230601'),
+COURSE_BAGS: dict[str, str] = {
+    'in': 'bag_20260711_150234',
+    'out': 'bag_20260711_144948',
+    'out_cam': 'bag_20260715_230145',
+    'in_cam': 'bag_20260715_230316',
+    'sign_right': 'bag_20260715_230515',
+    'sign_left': 'bag_20260715_230601',
 }
 
 COURSE_CAPTURE_DIRS: dict[str, str] = {
@@ -160,7 +142,11 @@ def resolve_bag(course: str | None, bag: Path | None) -> Path:
             f'Unknown course {course!r}; use {" / ".join(COURSE_CHOICES)} or --bag'
         )
 
-    candidates = [COURSE_BAGS[key], HOST_DATA_ALIASES[key]]
+    folder = COURSE_BAGS[key]
+    candidates = (
+        Path('/host_data/bags') / folder,
+        _REPO_ROOT.parent / 'data' / 'bags' / folder,
+    )
     for cand in candidates:
         if _is_bag_dir(cand):
             return cand.resolve()
@@ -168,7 +154,7 @@ def resolve_bag(course: str | None, bag: Path | None) -> Path:
     raise SystemExit(
         'Bag not found. Expected one of:\n'
         + '\n'.join(f'  - {c}' for c in candidates)
-        + '\nCopy into bags/ or mount ../data at /host_data.'
+        + '\nMount ../data at /host_data or specify --bag PATH.'
     )
 
 

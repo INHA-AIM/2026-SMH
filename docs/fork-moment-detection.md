@@ -82,7 +82,7 @@ Moment 단위 테스트: [`src/inference/test/test_fork_moment.py`](../src/infer
 
 | 코스 | bag / 캡처 루트 | Mosaic·CSV (선택) |
 |------|-----------------|-------------------|
-| **IN** | `data/captures/from_bag/in/` ← bag `bags/in_course` 계열 | `data/captures/raw_hsv_masks/in/` · `in_fork_moment_scores.csv` |
+| **IN** | `data/captures/from_bag/in/` ← bag `/host_data/bags/bag_20260711_150234` 계열 | `data/captures/raw_hsv_masks/in/` · `in_fork_moment_scores.csv` |
 | **OUT** | `data/captures/from_bag/out/` | `raw_hsv_masks/out/` · `out_fork_moment_scores.csv` |
 | **OUT glare** (시안 LED) | `from_bag/out_glare/` · `raw_hsv_masks/cyan_ab/` | HSV `black_cyan` — road SSOT용, moment 게이트와 별개 |
 

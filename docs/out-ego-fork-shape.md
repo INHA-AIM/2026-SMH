@@ -58,7 +58,7 @@ white far/mid dual · `sepW≥150` · wa2 · road dual/span · `road_pct≥28`
 cd /workspace   # 2026-smh-sim
 export PYTHONPATH=scripts/vision_tune:src/inference
 
-# A) rosbag2 직접 (bags/out_course)
+# A) rosbag2 직접 (/host_data/bags/bag_20260711_144948)
 python3 scripts/vision_tune/score_out_fork_capture.py --from-bag out --stride 5
 
 # B) bag에서보낸 BEV mp4 (반복 실험)
