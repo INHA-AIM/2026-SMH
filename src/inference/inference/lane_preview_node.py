@@ -68,15 +68,16 @@ class LanePreviewNode(Node):
         window_x = int(self.get_parameter('window_x').value)
         window_y = int(self.get_parameter('window_y').value)
         route = str(self.get_parameter('route_mode').value).strip().lower()
+        if not route:
+            from inference.pipeline import load_planner_config
+            route = load_planner_config(profile='sim').route_mode.value
         pref_param = int(self.get_parameter('prefer_yellow').value)
         if pref_param in (0, 1):
             self.prefer_yellow = bool(pref_param)
         elif route == 'in':
             self.prefer_yellow = True
-        elif route == 'out':
-            self.prefer_yellow = False
         else:
-            self.prefer_yellow = False  # sim Out-default safe
+            self.prefer_yellow = False
 
         # Do not open lane_detection's own debug windows; this node owns one view.
         ld.VISUALIZE = False
@@ -309,7 +310,7 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':
