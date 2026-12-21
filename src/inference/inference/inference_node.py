@@ -49,7 +49,7 @@ def get_default_vehicle_config_path() -> str:
         candidate = base_path / 'src' / 'config' / 'vehicle_config.yaml'
         if candidate.exists():
             return str(candidate)
-    return '/home/topst/2026-SMH/src/config/vehicle_config.yaml'
+    raise FileNotFoundError('src/config/vehicle_config.yaml')
 
 
 class InferenceNode(Node):
@@ -70,8 +70,7 @@ class InferenceNode(Node):
             'forced_turn',
             '',
         )  # left|right|'' — sim test override (IN: left=exit, right=stay)
-        # 'sim' | 'real' | '' — selects the profiles.<name> block in
-        # main_planner.yaml. Empty keeps the sim-tuned base values.
+        # Only sim and real are valid live profiles.
         self.declare_parameter('planner_profile', 'real')
         self.declare_parameter('enable_motion', False)
         self.declare_parameter('aruco_debug_log', True)
@@ -97,6 +96,7 @@ class InferenceNode(Node):
         if planner_profile not in ('sim', 'real'):
             raise ValueError('planner_profile must be sim or real')
         # Gazebo image stamps can lead the latest /clock tick by one 10 Hz interval.
+        self.real = planner_profile == 'real'
         self.clock_skew = 0.1 if planner_profile == 'sim' else 0.0
         if enabled and (planner_profile == 'sim') != self.get_parameter('use_sim_time').value:
             raise ValueError('motion requires a matching profile and clock')
@@ -128,6 +128,8 @@ class InferenceNode(Node):
             throttle=0.0,
         )
         self._last_frame_time_sec: float | None = None
+        self._last_input_stamp: float | None = None
+        self._reset_pending = False
         self._last_aruco_log_key: tuple[bool, bool, int | None] | None = None
         self._last_planner_log_key: tuple | None = None
         self._last_planner_debug_publish_sec: float | None = None
@@ -188,7 +190,8 @@ class InferenceNode(Node):
             )
 
     def publish_stop(self, *, bursts: int = 5) -> None:
-        """Publish neutral /control so Gazebo does not keep the last throttle."""
+        """Clear actuation and require fresh green confirmation after a camera fault."""
+        self._reset_pending = self.real
         self._last_frame_time_sec = None
         stop = pipeline.ControlCommand(steering=self.steer_trim, throttle=0.0)
         self.latest_command = stop
@@ -199,7 +202,8 @@ class InferenceNode(Node):
     def destroy_node(self) -> None:
         try:
             self.publish_stop()
-            self.get_logger().info('Published stop /control on shutdown')
+            if self.control_pub is not None:
+                self.get_logger().info('Published stop /control on shutdown')
         except Exception as exc:  # noqa: BLE001 — best-effort stop
             try:
                 self.get_logger().warning(f'stop publish failed: {exc}')
@@ -216,9 +220,13 @@ class InferenceNode(Node):
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         try:
             if (not self.frame_fresh(stamp) or
-                    (self._last_frame_time_sec is not None and stamp <= self._last_frame_time_sec)):
+                    (self._last_input_stamp is not None and stamp <= self._last_input_stamp)):
                 self.publish_stop(bursts=1)
                 return
+            self._last_input_stamp = stamp
+            if self._reset_pending:
+                self.planner = MainPlanner(self.planner.config, steer_trim=self.steer_trim)
+                self._reset_pending = False
             raw = np.frombuffer(msg.data, dtype=np.uint8)
             frame = cv2.imdecode(raw, cv2.IMREAD_COLOR)
             if frame is None:

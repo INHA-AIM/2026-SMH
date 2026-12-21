@@ -94,11 +94,14 @@ def test_camera_age_errors_and_shutdown(ros):
         frame.data = cv2.imencode('.jpg', np.zeros((180, 320, 3), np.uint8))[1].tobytes()
         for effect in [RuntimeError('error'), SimpleNamespace(command=ControlCommand(float('nan'), 0.2))]:
             node.latest_command = moving
-            with patch.object(node.planner, 'step', side_effect=[effect]):
+            frame.header.stamp = node.get_clock().now().to_msg()
+            with patch.object(MainPlanner, 'step', side_effect=[effect]) as step:
                 node.image_callback(frame)
+            step.assert_called_once()
             assert_stop()
+        frame.header.stamp = node.get_clock().now().to_msg()
         with patch.object(node, 'frame_fresh', side_effect=[True, False]), \
-             patch.object(node.planner, 'step', return_value=SimpleNamespace(command=moving)):
+             patch.object(MainPlanner, 'step', return_value=SimpleNamespace(command=moving)):
             node.image_callback(frame)  # inference exceeded deadline
             assert_stop()
         node.latest_command = moving
@@ -180,3 +183,26 @@ def test_moving_average_matches_truncated_windows():
             region = series[max(0, index-half):index+half+1]
             expected.append(np.nanmean(region) if not np.isnan(region).all() else np.nan)
         np.testing.assert_allclose(_nan_moving_average(series, width), expected, equal_nan=True)
+
+
+def test_new_green_required_after_camera_fault(ros):
+    node = InferenceNode()
+    frame = CompressedImage()
+    frame.data = cv2.imencode('.jpg', np.zeros((180, 320, 3), np.uint8))[1].tobytes()
+    try:
+        with patch('inference.pipeline.traffic_sign.detect',
+                   return_value=TrafficResult(signal=TrafficSignal.GREEN)):
+            for _ in range(3):
+                frame.header.stamp = node.get_clock().now().to_msg()
+                node.image_callback(frame)
+            assert node.planner.state == DrivingState.NORMAL
+            node.image_callback(frame)  # duplicate stamp
+            assert node.latest_command.throttle == 0
+            node.image_callback(frame)  # the fault must not clear the high-water mark
+            assert node._last_frame_time_sec is None
+            frame.header.stamp = node.get_clock().now().to_msg()
+            node.image_callback(frame)
+            assert node.planner.state == DrivingState.WAIT_GREEN
+            assert node.planner._green_frames == 1
+    finally:
+        node.destroy_node()
