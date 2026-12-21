@@ -31,11 +31,20 @@ case "$cmd" in
   sim)
     if [[ ${1:-} == --headless ]]; then
       shift
+      # Each container has its own X socket. Keep launch as PID 2 so Docker
+      # forwards Ctrl+C directly instead of losing it in a shell wrapper.
+      export DISPLAY=:99
+      Xvfb :99 -screen 0 1024x768x24 -nolisten tcp &
+      for i in {1..50}; do
+        [[ -S /tmp/.X11-unix/X99 ]] && break
+        sleep 0.1
+      done
+      [[ -S /tmp/.X11-unix/X99 ]] || exit 1
       if [[ ${1:-} == --verify ]]; then
         shift
-        exec xvfb-run -a python3 tools/sim_probe.py "$@"
+        exec python3 tools/sim_probe.py "$@"
       fi
-      exec xvfb-run -a -s "-screen 0 1024x768x24" ros2 launch dracer_sim sim_auto_driving.launch.py \
+      exec ros2 launch dracer_sim sim_auto_driving.launch.py \
         headless:=true view:=none viz:=off use_lane_view:=false "$@"
     fi
     exec ros2 launch dracer_sim sim_auto_driving.launch.py view:=none viz:=lane "$@"

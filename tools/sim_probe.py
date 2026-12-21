@@ -72,7 +72,7 @@ if __name__ == '__main__':
         sys.exit(0 if verify() else 1)
     finally:
         if gazebo.poll() is None:
-            os.killpg(gazebo.pid, signal.SIGINT)
+            gazebo.send_signal(signal.SIGINT)
             try:
                 gazebo.wait(timeout=12)
             except subprocess.TimeoutExpired:
