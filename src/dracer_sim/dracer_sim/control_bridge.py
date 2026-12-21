@@ -117,21 +117,29 @@ class ControlBridge(Node):
       self.steering = 0.0
       for _ in range(5):
         self._publish_zero()
-    except Exception:
-      pass
-    super().destroy_node()
+    finally:
+      super().destroy_node()
 
 
 def main(args=None):
-  rclpy.init(args=args)
+  # Interrupt spin before shutting down the DDS context. The normal rclpy
+  # signal handler can tear down a subscription while take_message is running.
+  import signal
+  from rclpy.signals import SignalHandlerOptions
+
+  rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+  signal.signal(signal.SIGINT, signal.default_int_handler)
+  signal.signal(signal.SIGTERM, signal.default_int_handler)
   node = ControlBridge()
   try:
     rclpy.spin(node)
   except KeyboardInterrupt:
     pass
   finally:
-    node.destroy_node()
-    rclpy.try_shutdown()
+    try:
+      node.destroy_node()
+    finally:
+      rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

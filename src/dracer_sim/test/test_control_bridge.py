@@ -70,3 +70,36 @@ def test_diff_mode_yaw_rate_keeps_right_negative():
   expected = (0.5 * MAX_V / WHEELBASE) * math.tan(-0.5 * MAX_STEER)
   assert linear == 0.5 * MAX_V
   assert abs(angular - expected) < 1e-9
+
+
+def test_bridge_writes_neutral_before_ros_shutdown():
+  from unittest.mock import Mock
+  import rclpy
+  from dracer_sim.control_bridge import ControlBridge
+
+  rclpy.init(args=[])
+  try:
+    node = ControlBridge()
+    node.steering = node.throttle = 0.25
+    pub = node.cmd_pub = Mock()
+    node.destroy_node()
+    assert rclpy.ok()
+    assert pub.publish.call_count == 5
+    for call in pub.publish.call_args_list:
+      msg = call.args[0]
+      assert msg.linear.x == msg.angular.z == 0
+  finally:
+    rclpy.try_shutdown()
+
+
+def test_sim_probe_detects_child_error_after_motion(monkeypatch):
+  from pathlib import Path
+  from threading import Event
+  monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / 'tools'))
+  from sim_probe import forward_launch_log
+
+  failed = Event()
+  forward_launch_log(['[INFO] [bridge]: process has finished cleanly\n'], failed)
+  assert not failed.is_set()
+  forward_launch_log(['[ERROR] [bridge]: process has died\n'], failed)
+  assert failed.is_set()

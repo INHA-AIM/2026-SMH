@@ -14,8 +14,8 @@
 | 항목 | 확인 내용 |
 |---|---|
 | 이전 main `f41e360` | PC에서 13개 패키지 빌드, 테스트 107개 통과·6개 실패. 기존 개발 이미지에 gzserver 없음 |
-| 통합 PC | WSL2, i5-14600K, Ubuntu 22.04 컨테이너, Humble, Gazebo Classic 11.10.2, OpenCV 4.5.4, ONNX Runtime 1.23.2. 13개 패키지, pytest 135개 통과 |
-| TOPST D3-G | ARM64 네이티브 Humble, OpenCV 4.5.4, GStreamer 1.19.90, ONNX Runtime 1.23.2 CPU. 11개 패키지. pytest 135개 통과 |
+| 통합 PC | WSL2, i5-14600K, Ubuntu 22.04 컨테이너, Humble, Gazebo Classic 11.10.2, OpenCV 4.5.4, ONNX Runtime 1.23.2. 13개 패키지, pytest 137개 통과 |
+| TOPST D3-G | ARM64 네이티브 Humble, OpenCV 4.5.4, GStreamer 1.19.90, ONNX Runtime 1.23.2 CPU. 11개 패키지. pytest 137개 통과 |
 | 전체 데이터 | 세션 12개, 메시지 77,002개. DB3 SHA-256, SQLite quick_check와 ros2 bag info 대조. 12프레임 간격 실행 1,797장, 제어 5,242건 분리. 최초 두 세션은 기록 제어 없음 |
 | GUI·헤드리스 | WSLg X11에서 gzclient와 미리보기 창, Xvfb에서 gzserver, camera → planner → /control → /cmd_vel → /odom 연결. 출발점에서 1m 이상 이동, 제어 발행자 1개, 종료 로그 확인 |
 
@@ -144,3 +144,7 @@ WSLg의 첫 관찰은 초기화와 CPU 부하가 겹쳐 45초 관찰 동안 약 
 | 노란 페인트 좌우 중점 보조 | 0.1502 | 0.3071 | 92 | 144 |
 
 Hybrid의 조향 변화는 작지만 목표점 변화가 크고 올바른 IN 진입을 확인하지 못했다. 실차 회전 구간 교체를 보류했다. 다음 실험에서는 IN·OUT 분기점 직전부터 노란 경계 유효 구간, 단일 경계일 때의 중심선 추정, 실제 진입 위치를 함께 기록한다. 이후 현장에서는 정지와 중립부터 확인하고, 트랙을 다시 확보하면 조향 방향·지연·차선 이탈과 완주를 순서대로 측정한다.
+
+## 종료 회귀 검사
+
+복원본의 한 시험에서 1m 이동 직후 SIGINT 처리와 메시지 수신이 겹쳐 sim_control_bridge가 예외로 종료했다. 브리지의 spin을 먼저 중단한 뒤 중립을 발행하고 ROS 컨텍스트를 정리하도록 바꿨다. 검증 도구는 하위 프로세스의 오류와 종료를 확인한 뒤 `motion_ok`, `shutdown_ok`, `passed`를 출력한다. `./run.sh sim --headless --verify route_mode:=invalid`는 오류를 보고하고 종료 코드 1을 내는지 확인하는 실패 경로 시험이다.

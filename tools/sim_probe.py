@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from threading import Event, Thread
 from collections import Counter
 
 import rclpy
@@ -18,7 +19,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 
-def verify(timeout=100, seconds=0):
+def verify(timeout=100, seconds=0, failed=None):
     rclpy.init(args=[])
     node = rclpy.create_node('sim_probe')
     counts = Counter()
@@ -64,7 +65,7 @@ def verify(timeout=100, seconds=0):
     deadline = time.monotonic() + timeout
     passed = False
     try:
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and (failed is None or not failed.is_set()):
             rclpy.spin_once(node, timeout_sec=0.3)
             if (elapsed >= seconds and peak_distance > 1.0
                     and counts['planner_path'] >= 2 and counts['camera'] >= 10
@@ -72,20 +73,29 @@ def verify(timeout=100, seconds=0):
                     and node.count_publishers('/control') == 1):
                 passed = True
                 break
-        print(json.dumps(dict(counts=counts, passed=passed, start=poses[:1], end=poses[-1:],
-                              sim_seconds=round(elapsed, 3), odom_m=round(travelled, 3),
-                              saturated=sum(abs(s) >= 0.99 for s in steering),
-                              steering_range=[min(steering), max(steering)] if steering else [],
-                              control_publishers=node.count_publishers('/control'))), flush=True)
-        return passed
+        return dict(counts=counts, motion_ok=passed, start=poses[:1], end=poses[-1:],
+                    sim_seconds=round(elapsed, 3), odom_m=round(travelled, 3),
+                    saturated=sum(abs(s) >= 0.99 for s in steering),
+                    steering_range=[min(steering), max(steering)] if steering else [],
+                    control_publishers=node.count_publishers('/control'))
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
 
 
+def forward_launch_log(stream, failed):
+    # ros2 launch may return success even if an individual node exited 1.
+    for line in stream:
+        if '[ERROR]' in line or 'Traceback (most recent call last):' in line:
+            failed.set()
+        print(line, end='', flush=True)
+
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--observe']:
-        sys.exit(0 if verify(45) else 1)
+        report = verify(45)
+        print(json.dumps(report), flush=True)
+        sys.exit(0 if report['motion_ok'] else 1)
     parser = argparse.ArgumentParser()
     parser.add_argument('--gui', action='store_true')
     parser.add_argument('--seconds', type=int, default=0, help='minimum simulated odometry duration')
@@ -97,14 +107,27 @@ if __name__ == '__main__':
                ['headless:=true', 'view:=none', 'viz:=off', 'use_lane_view:=false'])
     options.extend(args.launch_args)
     gazebo = subprocess.Popen(['ros2', 'launch', 'dracer_sim', 'sim_auto_driving.launch.py',
-                               *options], start_new_session=True)
+                               *options], start_new_session=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, errors='replace')
+    failed = Event()
+    reader = Thread(target=forward_launch_log, args=(gazebo.stdout, failed), daemon=True)
+    reader.start()
     try:
-        sys.exit(0 if verify(timeout=100 + 8*args.seconds, seconds=args.seconds) else 1)
+        report = verify(timeout=100 + 8*args.seconds, seconds=args.seconds, failed=failed)
     finally:
         if gazebo.poll() is None:
             gazebo.send_signal(signal.SIGINT)
             try:
                 gazebo.wait(timeout=12)
             except subprocess.TimeoutExpired:
+                failed.set()
                 os.killpg(gazebo.pid, signal.SIGKILL)
                 gazebo.wait()
+        else:
+            failed.set()
+        reader.join(timeout=3)
+    report['launch_exit'] = gazebo.returncode
+    report['shutdown_ok'] = not (failed.is_set() or reader.is_alive()) and gazebo.returncode == 0
+    report['passed'] = report['motion_ok'] and report['shutdown_ok']
+    print(json.dumps(report), flush=True)
+    sys.exit(0 if report['passed'] else 1)
