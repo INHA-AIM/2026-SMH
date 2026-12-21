@@ -543,6 +543,7 @@ class MainPlanner:
             if self.config.require_green_to_start
             else DrivingState.NORMAL
         )
+        self._aruco_stop = aruco_detection.StopDebouncer()
         self.desired_turn = TurnSign.UNKNOWN
         self._sign_candidate = TurnSign.UNKNOWN
         self._sign_candidate_frames = 0
@@ -551,7 +552,7 @@ class MainPlanner:
         self._fork_selection_reason = 'none'
         self._forced_turn = TurnSign.UNKNOWN
         self._last_out_sign_sec: float | None = None
-        self._fork_perception_enabled = True
+        self._fork_perception_enabled: bool | None = None
         self._fork_cached_path = np.empty((0, 2), dtype=np.float32)
         self._fork_cached_source = PathSource.NONE
         self._fork_cached_confidence = 0.0
@@ -1561,10 +1562,9 @@ class MainPlanner:
                             if abs(c_left - prev_cx) <= abs(c_right - prev_cx)
                             else c_right
                         )
-                    else:
-                        img_c = 0.5 * float(width - 1)
-                        mid = c_left if geom >= img_c else c_right
-                    single_hits += 1
+                        single_hits += 1
+                    # No edge touches the FOV and there is no prior. The
+                    # observed midpoint is unbiased; either rail is possible.
                 # else: full-width (even if touching FOV) → geometric mid
                 # Mild prior only when reconstruct jumps hard (avoid corner freeze).
                 if prev_cx is not None and narrow and abs(mid - float(prev_cx)) > 0.35 * expected_w:
@@ -1995,7 +1995,7 @@ class MainPlanner:
             )
         ):
             return False
-        if not self._fork_perception_enabled:
+        if self._fork_perception_enabled is False:
             return False
         if bool(getattr(lane, 'fork_active', False)):
             return True
@@ -2381,7 +2381,7 @@ class MainPlanner:
         # Sign first so OUT can gate fork perception before detect().
         # Capture uses previous-frame latch (stretch lasts ≫1 frame).
         traffic = traffic_sign.detect(frame)
-        aruco = aruco_detection.detect(frame)
+        aruco = aruco_detection.detect(frame, now=now_sec, debouncer=self._aruco_stop)
         self._note_out_sign_sighting(traffic.turn, now_sec)
         self._update_desired_turn(traffic.turn)
         enable_fork = self._fork_perception_allowed(

@@ -19,10 +19,10 @@ _ENTER_STOP_SECONDS = 0.15  # [실차 튜닝] 정지 진입에 필요한 연속 
 _EXIT_STOP_SECONDS = 1.5  # [실차 튜닝] 재출발에 필요한 연속 미검출 시간(초)
 
 
-class _StopDebouncer:
+class StopDebouncer:
     """Wall-clock hysteresis over stop-relevant marker IDs."""
 
-    def __init__(self, enter_seconds: float, exit_seconds: float) -> None:
+    def __init__(self, enter_seconds: float = _ENTER_STOP_SECONDS, exit_seconds: float = _EXIT_STOP_SECONDS) -> None:
         self._enter_seconds = enter_seconds
         self._exit_seconds = exit_seconds
         self.reset()
@@ -69,7 +69,7 @@ class _StopDebouncer:
         return self._stopped, (self._last_marker_id if self._stopped else None)
 
 
-_debouncer = _StopDebouncer(_ENTER_STOP_SECONDS, _EXIT_STOP_SECONDS)
+_debouncer = StopDebouncer()
 
 
 def reset_stop_logic() -> None:

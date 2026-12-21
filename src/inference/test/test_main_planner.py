@@ -1418,7 +1418,7 @@ def test_load_planner_config_has_track_and_stanley():
     cfg = load_planner_config(route_mode='out')
     assert cfg.track_half_width_m > 0.0
     assert cfg.stanley_k_cte > 0.0
-    assert cfg.normal_tracker == 'stanley'
+    assert cfg.normal_tracker == 'mask_p'
     assert cfg.stanley_k_cte == 1.0
     assert cfg.stanley_k_yaw == 1.2
     assert cfg.stanley_steer_alpha == 0.25

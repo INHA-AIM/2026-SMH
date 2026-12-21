@@ -129,10 +129,16 @@ def _load_hsv_bounds() -> dict[str, tuple[np.ndarray, np.ndarray]]:
 _HSV_BOUNDS: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
 
 
+_hsv_mtime = None
+
+
 def hsv_bounds() -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    global _HSV_BOUNDS
-    if _HSV_BOUNDS is None:
+    global _HSV_BOUNDS, _hsv_mtime
+    path, *_ = _metric_ipm()
+    mtime = Path(path).stat().st_mtime_ns
+    if _HSV_BOUNDS is None or mtime != _hsv_mtime:
         _HSV_BOUNDS = _load_hsv_bounds()
+        _hsv_mtime = mtime
     return _HSV_BOUNDS
 
 
@@ -253,8 +259,6 @@ def extract_bev_masks(
 
     h, w = frame.shape[:2]
     ensure_ipm_maps(w, h)
-    global _HSV_BOUNDS
-    _HSV_BOUNDS = None  # pick up retuned lane_vision.yaml
     bounds = hsv_bounds()
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
 
