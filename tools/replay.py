@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import sqlite3
 import time
 from collections import Counter
@@ -35,12 +36,13 @@ def environment():
              ('main_planner.yaml', 'lane_vision.yaml', 'vehicle_config.yaml')]
     if detector.ort is not None:
         try:
-            files.append(detector._model_path())
+            model = detector._model_path()
+            if model.is_file():
+                files.append(model)
         except FileNotFoundError:
             pass
-    return dict(opencv=cv2.__version__, numpy=np.__version__,
+    return dict(arch=platform.machine(), opencv=cv2.__version__, numpy=np.__version__,
                 onnxruntime=getattr(detector.ort, '__version__', None),
-                onnx_session=detector._session is not None,
                 sha256={file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in files})
 
 
@@ -82,7 +84,16 @@ def summarize(rows, trim):
     seconds = (rows[-1]['stamp_ns'] - rows[0]['stamp_ns']) * 1e-9
     def delta(key):
         return round(float(np.mean([abs(a[key]-b[key]) for a,b in pairs])), 6) if pairs else None
+    largest = max(pairs, key=lambda ab: abs(ab[0]['steering'] - ab[1]['steering']), default=None)
+    loss = streak = 0
+    start = None
+    for index, row in enumerate(rows):
+        streak = streak + 1 if row['path'] in ('none', 'hold_previous') else 0
+        if streak > loss:
+            loss, start = streak, rows[index + 1 - streak]['frame']
     return dict(
+        largest_steer_step_frame=largest[1]['frame'] if largest else None,
+        longest_loss_frames=loss, longest_loss_start=start,
         frames=len(rows), seconds=round(seconds, 6), valid_pairs=len(pairs),
         lost=sum(r['path'] in ('none', 'hold_previous') for r in rows),
         stops=sum(r['path'] == 'stop' for r in rows),
@@ -96,6 +107,7 @@ def summarize(rows, trim):
 
 
 def evaluate(bag, planner, dest, stride=1, limit=None):
+    env = environment()
     dest.mkdir(parents=True, exist_ok=False)
     rows = []
     controls = index = 0
@@ -132,8 +144,11 @@ def evaluate(bag, planner, dest, stride=1, limit=None):
                 break
     if not rows:
         raise ValueError(f'No {CAMERA} messages in {bag}')
+    env['onnx_session'] = detector._session is not None
     summary = dict(session=bag.name, stride=stride, controls=controls,
-                   require_green=planner.config.require_green_to_start, trim=planner.steer_trim, environment=environment(),
+                   isolated_led=planner.config.isolated_led, stop_on_red=planner.config.stop_on_red,
+                   stop_on_aruco=planner.config.stop_on_aruco,
+                   require_green=planner.config.require_green_to_start, trim=planner.steer_trim, environment=env,
                    route=planner.config.route_mode.value, tracker=planner.config.normal_tracker,
                    **summarize(rows, planner.steer_trim))
     (dest/'summary.json').write_text(json.dumps(summary, indent=2) + '\n')

@@ -30,29 +30,4 @@ if [ "${DO_PULL}" -eq 1 ]; then
   git pull --ff-only
 fi
 
-echo "[SEA-Me] init workspace..."
-"${ROOT}/scripts/init_workspace.sh"
-
-if [ ! -f /opt/ros/humble/setup.bash ]; then
-  echo "[SEA-Me] ERROR: ROS2 Humble not found at /opt/ros/humble/setup.bash" >&2
-  exit 1
-fi
-
-# ROS setup scripts reference unset vars; incompatible with set -u.
-set +u
-# shellcheck source=/dev/null
-source /opt/ros/humble/setup.bash
-set -u
-
-echo "[SEA-Me] colcon build..."
-colcon build --symlink-install
-
-set +u
-# shellcheck source=/dev/null
-source "${ROOT}/install/setup.bash"
-set -u
-
-echo ""
-echo "[SEA-Me] Ready."
-echo "  Manual:  ros2 launch inference manual_driving.launch.py"
-echo "  Auto:    ros2 launch inference auto_driving.launch.py"
+exec ./run.sh build

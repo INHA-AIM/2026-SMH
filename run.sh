@@ -3,7 +3,7 @@ set -eo pipefail
 usage() {
   cat <<'HELP'
 ./run.sh build                         PC Docker 또는 D3-G 네이티브 빌드
-./run.sh sim [--headless [--verify]] [route_mode:=out] [spawn_pose:=start]
+./run.sh sim [--headless] [--verify] [route_mode:=out] [spawn_pose:=start]
 ./run.sh replay out_cam [--stride 3] [--limit 100] [--route out]
 ./run.sh replay ../data/bags/bag_auto_20260716_004154 [--tracking-only]
 ./run.sh real [--enable-motion] [--route in|out]   D3-G 전용, 기본 관찰
@@ -82,7 +82,7 @@ if [[ $cmd == replay ]]; then
   options+=(--mount "type=bind,src=$bag,dst=$session,readonly")
   set -- "$session" "$@"
 elif [[ $cmd == sim ]]; then
-  options+=(--user nobody -e PYTHONDONTWRITEBYTECODE=1 -e ALSOFT_DRIVERS=null -e GAZEBO_MODEL_DATABASE_URI= -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
+  options+=(--user nobody -e PYTHONDONTWRITEBYTECODE=1 -e ALSOFT_DRIVERS=null -e GAZEBO_MODEL_DATABASE_URI= -e LP_NUM_THREADS=4 -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
   if [[ ${1:-} != --headless ]]; then
     sockets=$(require_dir /tmp/.X11-unix)
     [[ -n ${DISPLAY:-} ]] || fail 'DISPLAY가 없습니다. ./run.sh sim --headless'

@@ -22,6 +22,7 @@ case "$cmd" in
     fi
     ;;
   test)
+    export ROS_DOMAIN_ID=73 ROS_LOCALHOST_ONLY=1
     export PYTHONPATH="$PWD/src/dracer_sim:${PYTHONPATH:-}"
     exec python3 -m pytest -q src/inference/test src/dracer_sim/test "$@"
     ;;
@@ -47,6 +48,10 @@ case "$cmd" in
       exec ros2 launch dracer_sim sim_auto_driving.launch.py \
         headless:=true view:=none viz:=off use_lane_view:=false "$@"
     fi
+    if [[ ${1:-} == --verify ]]; then
+      shift
+      exec python3 tools/sim_probe.py --gui "$@"
+    fi
     exec ros2 launch dracer_sim sim_auto_driving.launch.py view:=none viz:=lane "$@"
     ;;
   real)
@@ -68,7 +73,10 @@ case "$cmd" in
       git -C external/D-Racer-Kit apply --reverse --check "$PWD/patches/control-watchdog.patch"
     fi
     export ROS_DOMAIN_ID=72 ROS_LOCALHOST_ONLY=1
-    exec flock -n /tmp/seame-real.lock ros2 launch inference auto_driving.launch.py "enable_motion:=$motion" "${route[@]}"
+    launch=(ros2 launch inference auto_driving.launch.py "enable_motion:=$motion" "${route[@]}")
+    # Also bound the wait for green if the operator disconnects before starting.
+    if $motion; then launch=(timeout --foreground --signal=INT 30s "${launch[@]}"); fi
+    exec flock -n /tmp/seame-real.lock "${launch[@]}"
     ;;
   *) exit 2 ;;
 esac

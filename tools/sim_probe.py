@@ -36,7 +36,8 @@ def verify(timeout=100):
             pos = msg.pose.pose.position
             if not poses or math.dist(poses[-1], (pos.x, pos.y)) > 0.005:
                 poses.append((pos.x, pos.y))
-        elif isinstance(msg, String) and 'path=hold_previous' not in msg.data:
+        elif (isinstance(msg, String) and 'path=' in msg.data and
+              not any('path=' + key in msg.data for key in ('hold_previous', 'none', 'stop'))):
             counts['planner_path'] += 1
 
     for topic, typ in [('/camera/image/compressed', CompressedImage), ('/control', Control),
@@ -65,9 +66,11 @@ def verify(timeout=100):
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--observe']:
         sys.exit(0 if verify(45) else 1)
+    gui = sys.argv[1:2] == ['--gui']
+    options = (['view:=none', 'viz:=lane', *sys.argv[2:]] if gui else
+               ['headless:=true', 'view:=none', 'viz:=off', 'use_lane_view:=false', *sys.argv[1:]])
     gazebo = subprocess.Popen(['ros2', 'launch', 'dracer_sim', 'sim_auto_driving.launch.py',
-                               'headless:=true', 'view:=none', 'viz:=off', 'use_lane_view:=false',
-                               *sys.argv[1:]], start_new_session=True)
+                               *options], start_new_session=True)
     try:
         sys.exit(0 if verify() else 1)
     finally:
