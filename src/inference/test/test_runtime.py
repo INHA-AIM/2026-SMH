@@ -1,4 +1,5 @@
 """Exercise the actual ROS callbacks, with no camera or PWM device."""
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -111,7 +112,10 @@ def test_camera_age_errors_and_shutdown(ros):
 
 def test_actuator_watchdog_trim_and_limit(ros):
     from control import control_node
-    with patch.object(control_node, 'D3Racer') as driver:
+    # Match the team launch. The standalone organizer config has no inversion.
+    config = Path(__file__).resolve().parents[3] / 'config/vehicle_config.yaml'
+    with patch.object(control_node, 'get_default_vehicle_config_path', return_value=str(config)), \
+         patch.object(control_node, 'D3Racer') as driver:
         node = control_node.ControlNode()
     pwm = driver.return_value
     node.count_publishers = Mock(return_value=1)

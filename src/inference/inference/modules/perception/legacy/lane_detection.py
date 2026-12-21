@@ -337,7 +337,8 @@ def _load_hsv_thresholds() -> dict[str, tuple[np.ndarray, np.ndarray]]:
             data = yaml.safe_load(f) or {}
     except OSError:
         data = {}
-    hsv_block = data.get("hsv") or {}
+    from inference.modules.perception import hsv_profile
+    hsv_block = hsv_profile(data)
     out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for key, (lo_d, hi_d) in defaults.items():
         block = hsv_block.get(key)

@@ -16,7 +16,8 @@ case "$cmd" in
     python3 -c 'from inference.inference_node import InferenceNode; from camera.camera_node import CameraNode; from control.control_node import ControlNode; import joystick.joystick_node, monitor.monitor_node, battery.battery_node'
     ros2 launch inference auto_driving.launch.py --show-args
     if [[ $target == pc ]]; then
-      gzserver --version
+      command -v gzserver
+      dpkg-query -W gazebo
       ros2 launch dracer_sim sim_auto_driving.launch.py --show-args
     fi
     ;;

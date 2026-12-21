@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sqlite3
 import time
 from collections import Counter
@@ -149,6 +150,7 @@ def main():
     args = parser.parse_args()
     if args.stride < 1 or (args.limit is not None and args.limit < 1):
         parser.error('stride and limit must be positive')
+    os.environ['SMH_VISION_PROFILE'] = 'real_car'
     bag = resolve_bag(args.session)
     route = args.route or ROUTES.get(bag.name)
     cfg = load_planner_config(ROOT/'config/main_planner.yaml', route_mode=route, profile='real')

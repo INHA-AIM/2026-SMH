@@ -102,7 +102,8 @@ def _load_hsv_bounds() -> dict[str, tuple[np.ndarray, np.ndarray]]:
             data = yaml.safe_load(f) or {}
     except OSError:
         data = {}
-    hsv = data.get('hsv') or {}
+    from inference.modules.perception import hsv_profile
+    hsv = hsv_profile(data)
     out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for name, (lo, hi) in defaults.items():
         block = hsv.get(name) or {}

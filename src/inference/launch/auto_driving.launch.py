@@ -95,6 +95,7 @@ def generate_launch_description():
         ),
         Node(
             package='inference',
+            additional_env={'SMH_VISION_PROFILE': 'real_car'},
             on_exit=Shutdown(reason='inference exited'),
             executable='inference_node',
             name='inference_node',

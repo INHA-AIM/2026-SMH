@@ -88,7 +88,7 @@ PY
   for db in "$bag"/*.db3; do require_file "$db"; done
   set -- "$session" "$@"
 elif [[ $cmd == sim ]]; then
-  options+=(-e GAZEBO_MODEL_DATABASE_URI= -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
+  options+=(--user nobody -e PYTHONDONTWRITEBYTECODE=1 -e ALSOFT_DRIVERS=null -e GAZEBO_MODEL_DATABASE_URI= -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
   if [[ ${1:-} != --headless ]]; then
     sockets=$(require_dir /tmp/.X11-unix)
     [[ -n ${DISPLAY:-} ]] || fail 'DISPLAY가 없습니다. ./run.sh sim --headless'

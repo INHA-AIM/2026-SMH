@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -30,3 +31,12 @@ def load_perception_backend(config_path: Path | None = None) -> str:
     if raw in ('legacy', 'polyfit', 'rail'):
         return 'legacy'
     return 'blob'
+
+
+def hsv_profile(data: dict[str, Any]) -> dict:
+    """Launch selects a process-wide camera preset. Standalone tuners use active HSV."""
+    hsv = data.get('hsv') or {}
+    selected = os.environ.get('SMH_VISION_PROFILE')
+    if not selected:
+        return hsv
+    return hsv['profiles'][selected]

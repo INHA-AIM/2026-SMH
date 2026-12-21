@@ -83,7 +83,7 @@ def _launch_setup(context, *args, **kwargs):
       executable='inference_node',
       name='inference_node',
       output='screen',
-      additional_env={'LANE_VISUALIZE': lane_visualize},
+      additional_env={'SMH_VISION_PROFILE': 'sim', 'LANE_VISUALIZE': lane_visualize},
       parameters=[
         {
           'vehicle_config_file': vehicle_config_path,
@@ -113,7 +113,7 @@ def _launch_setup(context, *args, **kwargs):
         executable='lane_preview_node',
         name='lane_preview_node',
         output='screen',
-        additional_env={'LANE_VISUALIZE': 'off'},
+        additional_env={'SMH_VISION_PROFILE': 'sim', 'LANE_VISUALIZE': 'off'},
         parameters=[
           {
             'use_sim_time': use_sim_time,
