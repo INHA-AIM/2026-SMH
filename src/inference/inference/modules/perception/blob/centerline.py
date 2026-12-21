@@ -28,11 +28,8 @@ def dt_ridge_mids(blob: np.ndarray) -> np.ndarray:
     if not np.any(binary):
         return mids
     dist = cv2.distanceTransform(binary, cv2.DIST_L2, 3)
-    for v in range(h):
-        row = dist[v]
-        if float(row.max()) <= 0.0:
-            continue
-        mids[v] = float(np.argmax(row))
+    valid = dist.max(axis=1) > 0
+    mids[valid] = dist.argmax(axis=1)[valid]
     return mids
 
 

@@ -96,6 +96,8 @@ class InferenceNode(Node):
         enabled = self.get_parameter('enable_motion').value
         if planner_profile not in ('sim', 'real'):
             raise ValueError('planner_profile must be sim or real')
+        # Gazebo image stamps can lead the latest /clock tick by one 10 Hz interval.
+        self.clock_skew = 0.1 if planner_profile == 'sim' else 0.0
         if enabled and (planner_profile == 'sim') != self.get_parameter('use_sim_time').value:
             raise ValueError('motion requires a matching profile and clock')
         if planner_profile == 'real' and forced_turn_raw:
@@ -208,7 +210,7 @@ class InferenceNode(Node):
     def frame_fresh(self, stamp: float | None) -> bool:
         now = self.get_clock().now().nanoseconds * 1e-9
         return (stamp is not None and stamp > 0 and
-                0 <= now - stamp <= self.planner.config.command_watchdog_sec)
+                -self.clock_skew <= now - stamp <= self.planner.config.command_watchdog_sec)
 
     def image_callback(self, msg: CompressedImage):
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9

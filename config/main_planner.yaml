@@ -241,6 +241,7 @@ profiles:
       fork_path_hold_frames: 0
 
     roundabout:
+      defer_in_fork_geometry: true
       branch_on_frames: 1     # sim 3 -> 0.45 s
       branch_off_frames: 2    # sim 8 -> 0.91 s
       crossing_on_frames: 1   # sim 2 -> 0.45 s

@@ -5492,16 +5492,16 @@ def build_fork_lane_pairs_from_tracks(
 def _nan_moving_average(series: np.ndarray, window: int = 5) -> np.ndarray:
     """Nan-aware 1D moving average along BEV rows (near↔far)."""
 
-    out = series.astype(np.float32, copy=True)
-    n = len(out)
+    if not len(series):
+        return series.astype(np.float32)
     half = max(1, window // 2)
-    for i in range(n):
-        lo = max(0, i - half)
-        hi = min(n, i + half + 1)
-        chunk = series[lo:hi]
-        vals = chunk[~np.isnan(chunk)]
-        if vals.size:
-            out[i] = float(np.mean(vals))
+    kernel = np.ones(2 * half + 1)
+    valid = ~np.isnan(series)
+    # Zero padding gives the original truncated window at both boundaries.
+    count = np.convolve(np.pad(valid, half), kernel, mode="valid")
+    total = np.convolve(np.pad(np.where(valid, series, 0), half), kernel, mode="valid")
+    out = np.full(series.shape, np.nan, dtype=np.float32)
+    np.divide(total, count, out=out, where=count > 0)
     return out
 
 

@@ -130,6 +130,7 @@ class PlannerConfig:
     exit_branch_rank: int = 0
     # IN: moment-driven keep then exit (rank 1 = right keep, 0 = left exit).
     in_exit_use_moment: bool = True
+    defer_in_fork_geometry: bool = False
     in_keep_passes: int = 1
     in_keep_branch_rank: int = 1
     branch_required_events: int = 2
@@ -364,6 +365,7 @@ def load_planner_config(
         min_lap_time_sec=max(0.0, float(rb.get('min_lap_time_sec', 5.0))),
         exit_branch_rank=int(rb.get('exit_branch_rank', 0)),
         in_exit_use_moment=bool(rb.get('in_exit_use_moment', True)),
+        defer_in_fork_geometry=bool(rb.get('defer_in_fork_geometry', False)),
         in_keep_passes=max(0, int(rb.get('in_keep_passes', 1))),
         in_keep_branch_rank=int(rb.get('in_keep_branch_rank', 1)),
         branch_required_events=max(1, int(rb.get('branch_required_events', 2))),
@@ -1950,8 +1952,8 @@ class MainPlanner:
         """Whether detect() should publish fork/branches this frame.
 
         OUT: turn-sign window AND (optional) ``out_fork_capture`` tip+stretch.
-        IN: always allow perception so moment+yellow_alt can run; control is
-        gated by circle_ignore / EXIT states (see §5.1.4).
+        IN: Blob computes yellow and moment independently. On slow boards
+        defer expensive branch geometry until a rank or exit is requested.
         """
         from inference.modules.perception.fork.judgment import decide_out_fork_arm
 
@@ -1961,6 +1963,11 @@ class MainPlanner:
             DrivingState.ROUNDABOUT_EXIT_READY,
         )
         if self.config.route_mode is not RouteMode.OUT:
+            if (self.config.defer_in_fork_geometry and self.config.in_exit_use_moment
+                    and self.config.circle_ignore_fork_for_control
+                    and not mid and self._fork_selected_rank is None):
+                self._last_fork_arm_reason = 'in_wait_moment'
+                return False
             self._last_fork_arm_reason = 'in_open'
             return True
         if (

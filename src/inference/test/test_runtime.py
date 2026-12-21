@@ -159,3 +159,24 @@ def test_actuator_watchdog_trim_and_limit(ros):
     finally:
         node.destroy_node()
     stopped()
+
+
+def test_real_in_arms_legacy_geometry_after_moment():
+    from inference.types import TurnSign
+    planner = MainPlanner(load_planner_config(route_mode='in', profile='real'))
+    planner.state = DrivingState.ROUNDABOUT_CIRCLE
+    assert not planner._fork_perception_allowed(now_sec=0.5, observed_sign=TurnSign.UNKNOWN)
+    planner._apply_in_moment_pass(True)
+    assert planner._fork_perception_allowed(now_sec=0.6, observed_sign=TurnSign.UNKNOWN)
+
+
+def test_moving_average_matches_truncated_windows():
+    from inference.modules.perception.legacy.lane_detection import _nan_moving_average
+    series = np.array([np.nan, np.nan, np.nan, 2, np.nan, 4, 6, np.nan], dtype=np.float32)
+    for width in (3, 5, 25):
+        half = width // 2
+        expected = []
+        for index in range(len(series)):
+            region = series[max(0, index-half):index+half+1]
+            expected.append(np.nanmean(region) if not np.isnan(region).all() else np.nan)
+        np.testing.assert_allclose(_nan_moving_average(series, width), expected, equal_nan=True)

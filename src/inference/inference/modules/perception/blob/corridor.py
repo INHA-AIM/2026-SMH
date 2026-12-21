@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
+from inference.modules.perception.blob.centerline import dt_ridge_mids, smooth_mids_1d
 from inference.modules.perception.blob.morph_blob import (
     BlobSelectStats,
     morph_clean_road,
@@ -75,27 +76,6 @@ def denoise_road_mask(road: np.ndarray) -> np.ndarray:
     return out
 
 
-def _dt_ridge_mids(mask: np.ndarray) -> np.ndarray:
-    binary = (mask > 0).astype(np.uint8)
-    h = binary.shape[0]
-    mids = np.full(h, np.nan, dtype=np.float32)
-    if not np.any(binary):
-        return mids
-    dist = cv2.distanceTransform(binary, cv2.DIST_L2, 3)
-    for v in range(h):
-        row = dist[v]
-        if float(row.max()) <= 0.0:
-            continue
-        mids[v] = float(np.argmax(row))
-    return mids
-
-
-def _smooth_mids(mids: np.ndarray, win: int = 15) -> np.ndarray:
-    from inference.modules.perception.blob.centerline import smooth_mids_1d
-
-    return smooth_mids_1d(mids, win=win)
-
-
 def dt_strip_from_blob(
     blob: np.ndarray,
     *,
@@ -110,7 +90,7 @@ def dt_strip_from_blob(
 
     h, w = blob.shape[:2]
     half = 0.5 * float(track_width_m) / float(meters_per_pixel)
-    mids = _smooth_mids(_dt_ridge_mids(blob), win=15)
+    mids = smooth_mids_1d(dt_ridge_mids(blob), win=15)
     out = np.zeros_like(blob)
     left = np.full(h, np.nan, dtype=np.float32)
     right = np.full(h, np.nan, dtype=np.float32)
