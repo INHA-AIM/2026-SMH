@@ -1,8 +1,10 @@
 # 보드(실차) 동결 — mask_p + 갈림 게이트 + 실차 T1–T7
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > 개정: 2026-07-16 — 하이브리드 제어 전략·fork judgment 반영.  
 > **제어 설계 SSOT:** [`control-hybrid-strategy.md`](./control-hybrid-strategy.md)  
-> YAML: `config/main_planner.yaml` (+ 실차 [`main_planner.real_car.yaml`](../config/main_planner.real_car.yaml))
+> YAML: `config/main_planner.yaml` (+ 실차 [`main_planner.real_car.yaml`](archive/main_planner.real_car.yaml))
 
 ---
 

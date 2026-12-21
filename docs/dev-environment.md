@@ -1,5 +1,7 @@
 # 팀 개발 환경 규약
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > **목표**: 팀원 PC(WSL) 버전이 달라도 **동일한 Ubuntu 22.04 + ROS2 Humble** 환경에서 빌드·검증  
 > **기준 환경**: D3-G 보드 (Ubuntu 22.04, ROS2 Humble) — 실제 주행 테스트는 보드에서만 수행
 

@@ -1,5 +1,7 @@
 # Main Planner · Pure Pursuit 통합 가이드
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 ## 목적과 데이터 흐름
 
 `pipeline.py`가 차선·신호등/표지판·ArUco 인지 결과를 같은 카메라
@@ -53,7 +55,7 @@ OUT arm = **표지 ∧ capture** · IN = moment **우 유지→좌 탈출**. 상
 [`control-hybrid-strategy.md`](./control-hybrid-strategy.md) · 보드: [`board-freeze-control.md`](./board-freeze-control.md).
 
 **OUT NORMAL:** mask_p + 표지∧capture 후 fork는 **branch PP**.  
-속도: 보드에서는 cruise **0.18–0.22**부터 ([`main_planner.real_car.yaml`](../config/main_planner.real_car.yaml)).
+속도: 보드에서는 cruise **0.18–0.22**부터 ([`main_planner.real_car.yaml`](archive/main_planner.real_car.yaml)).
 
 갈림 L/R 확인:
 

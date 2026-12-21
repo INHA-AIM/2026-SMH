@@ -1,264 +1,78 @@
-# 2026-SMH
+# SEA:ME 2026 · D-Racer
 
-**2026 SEA:ME 해커톤** — AIM 학술동아리 자율주행 팀 저장소
+ROS 2 Humble 기반의 D-Racer와 Gazebo Classic용 주행 코드다. PC에서는 Docker로 시뮬레이션과 실차 기록 분석을 하고, TOPST D3-G에서는 네이티브 환경으로 실행한다. 개발 기준은 통합 브랜치다. 대회 당시 설정과 결과는 [문서 목차](docs/README.md)에 남아 있다.
 
-> Repo 이름은 대회 약자(SMH)를 사용합니다. 로컬 경로·셸 변수: `$SMH`
+[설치와 새 PC 복구](docs/setup.md) · [검증 결과와 한계](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
 
-> **PC(WSL) 상위 프로젝트**: [../README.md](../README.md)  
-> **D3-G 보드 단독 clone** (`~/2026-SMH`) — 아래 빠른 시작만으로 충분합니다.
+## PC에서 실행
 
-| | |
+Linux 또는 WSL에서 Git, Python 3, Docker BuildKit을 준비하고 이 저장소의 루트에서 실행한다. 처음 빌드할 때는 이미지와 패키지를 받을 네트워크가 필요하다. GUI에는 X11 또는 WSLg가 필요하다.
+
+```bash
+./run.sh build
+./run.sh test
+./run.sh sim --headless --verify
+./run.sh sim
+```
+
+기본 코스는 IN이다. GUI 종료는 실행 터미널에서 Ctrl+C를 누른다. `--verify`는 자동으로 종료한다. 모델과 트랙은 저장소에 있으며, 시뮬레이션에 bag이나 보드가 필요하지 않다.
+
+```bash
+./run.sh sim route_mode:=out
+./run.sh sim --verify
+./run.sh sim --headless --verify --seconds 30 route_mode:=out
+./run.sh sim --headless spawn_pose:=out_fork route_mode:=out
+```
+
+`--seconds`는 첫 전진 명령 이후 관찰할 최소 시뮬레이션 시간이다. 검증 기준은 카메라 영상과 유효한 플래너 경로, 전진 제어와 속도 명령, 출발점에서 1m 초과 이동, 단일 제어 발행자다. [출발 위치 목록](src/dracer_sim/config/spawn_poses.yaml)에서 다른 지점을 선택할 수 있다.
+
+## 실차 기록 재생
+
+기본 경로는 저장소와 같은 부모 아래의 `data/bags/`다. 별칭은 `sessions.csv`의 `course` 열을 사용한다. `in`, `out`, `in_cam`, `out_cam`, `sign_left`, `sign_right`를 지원한다. 별칭 파일 없이도 Humble SQLite3 bag 디렉터리를 직접 지정할 수 있다.
+
+```bash
+./run.sh replay out_cam
+./run.sh replay bag_auto_20260716_004154
+./run.sh replay ../data/bags/bag_20260715_211840 --limit 100
+SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
+./run.sh replay out_cam --tracking-only --tracker hybrid
+```
+
+- OUT·IN 주행 기록 6개는 폴더명으로 경로를 선택한다. 나머지는 기본 IN으로 처리한다. `--route out` 또는 `--route in`으로 지정할 수 있다.
+- 프레임은 bag의 기록 시각순으로 처리한다. 재생 속도는 계산 속도에 따르며 추론 명령이 다음 영상을 바꾸지 않는다. `--stride 3`은 0, 3, 6번 순으로 처리한다. 건너뛴 영상은 연속 검출 판정에도 들어가지 않는다.
+- `--tracking-only`는 오프라인 추종 비교에서만 출발·적색·ArUco 정지 조건을 끈다. `--tracker mask_p|pp|hybrid|stanley`는 일반 구간만 바꾼다. 실차 옵션에 두 기능이 없다.
+- 결과는 `runs/replay/<세션>/<실행시각>/` 아래에 쌓인다. `predicted.csv`는 플래너 출력, `recorded.csv`는 원본 제어, `summary.json`은 통계·라이브러리 버전·설정 및 모델 해시를 담는다. 원본 제어가 없으면 헤더만 남는다. `--limit`을 쓰면 마지막 처리 영상까지 읽는다.
+- SQLite를 읽기 전용으로 열고 카메라와 참조용 제어만 역직렬화한다. ROS 노드나 통신을 시작하지 않는다. 조이스틱 입력은 무시한다. PC에서는 선택한 bag 한 개를 읽기 전용으로 마운트하고 네트워크를 끈다.
+
+## D3-G 보드
+
+실차 설정과 [벤치 시험 절차](docs/board-workflow.md)를 먼저 확인한다. 기존 보드 소스와 독립된 폴더에서 빌드한다. D3-G에서도 `test`와 로컬 bag의 `replay`가 가능하다.
+
+```bash
+./run.sh build
+./run.sh test
+./run.sh real
+```
+
+`real`은 기본 관찰 모드다. 카메라, 인지, 모니터만 동작하며 `/control` 발행자와 구동 노드가 없다. 실제 카메라가 연결되어 있어야 한다. **현재 구동은 거치 시험 전용이다.** 차체 고정, 모든 바퀴 이격, 주변 정리, 전원 차단 담당자와 연결 상태를 현장에서 다시 확인한 뒤에만 아래 명령을 사용한다.
+
+```bash
+./run.sh real --enable-motion
+```
+
+기본 IN이며 `--route out`을 추가할 수 있다. 동작 제한과 정지는 소프트웨어로 구현했다. 구동 하드웨어에서 확인할 항목은 [검증 문서](docs/validation.md)에 있다. 정지할 때는 Ctrl+C를 누르고 실제 바퀴 정지와 조향 중립을 확인한다.
+
+## 코드 구조
+
+| 위치 | 책임 |
 |---|---|
-| **대회** | 2026.7.14 ~ 7.16 / 호텔 파크하비오 |
-| **주제** | AI 네이티브 스케일카 자율주행 챌린지 |
-| **정기 회의** | 매주 월요일 15시 |
-| **Notion** | [팀 대시보드](https://app.notion.com/p/55e1b0cdce9b8292a19d81c5b1605983) |
+| [run.sh](run.sh) · [scripts/runtime.sh](scripts/runtime.sh) | 호스트 입력 검사, Docker와 보드 구분, 빌드·실행 |
+| [pipeline.py](src/inference/inference/pipeline.py) | 공통 `MainPlanner.step(frame, now_sec=...)`에서 차선·신호·표지·분기와 최종 제어 결정 |
+| [inference_node.py](src/inference/inference/inference_node.py) | ROS 카메라 입력과 시각 검사, 허용된 모드의 제어 발행 |
+| [실차 launch](src/inference/launch/auto_driving.launch.py) · [시뮬 launch](src/dracer_sim/launch/sim_auto_stack.launch.py) | 같은 인지 노드를 각각 real, sim 프로필로 실행 |
+| [dracer_sim](src/dracer_sim/) · [LIMO](vendor/limo_car/) | Gazebo 월드, 카메라 재발행, `/control`에서 `/cmd_vel`로 변환 |
+| [Replay](tools/replay.py) · [시뮬 검증](tools/sim_probe.py) | 독립 실행과 관찰 |
+| [config](config/) | main_planner.yaml의 profiles, lane_vision.yaml의 HSV, vehicle_config.yaml의 카메라·중립·조향 방향 |
+| [patches](patches/) · [weights](weights/) | 공식 Kit 카메라·제어 변경분과 표지 모델 |
 
----
-
-## 빠른 시작 (D3-G 보드)
-
-상세: [docs/board-workflow.md](docs/board-workflow.md)
-
-**`~/D-Racer-Kit`이 이미 있는 경우 (Case A)**
-
-```bash
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-mkdir -p external
-rm -rf external/D-Racer-Kit
-ln -sfn ~/D-Racer-Kit external/D-Racer-Kit
-./scripts/board_sync.sh --no-pull
-```
-
-**처음 시작하는 경우 (Case B)**
-
-```bash
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-./scripts/board_sync.sh --no-pull
-```
-
-이후 코드 받을 때:
-
-```bash
-./scripts/board_sync.sh             # pull + init + build
-source install/setup.bash
-ros2 launch inference auto_driving.launch.py
-```
-
-자세한 셋업: [docs/setup.md](docs/setup.md)  
-**보드 개발·주행 (팀원 필독)**: [docs/board-workflow.md](docs/board-workflow.md) ★  
-**PC Docker 환경 (팀 표준)**: [docs/dev-environment.md](docs/dev-environment.md)  
-**PC Gazebo 시뮬**: [docs/simulation-setup.md](docs/simulation-setup.md) ★  
-협업 규칙: [docs/collaboration.md](docs/collaboration.md)
-
----
-
-## 빠른 시작 (PC 시뮬 — 레포만 clone)
-
-> **팀원 필독**: [docs/simulation-setup.md](docs/simulation-setup.md) §4 — **터미널 1·2 개발 방법**
-
-상위 monorepo·`external/limo_ros2` 없이 **이 레포만** clone하면 됩니다.  
-`vendor/limo_car`(mesh 포함, ~100MB)는 레포에 포함되어 있으며, D-Racer-Kit은 `init` 시 자동 clone됩니다.
-
-### 최초 1회 (이미지·Gazebo)
-
-```bash
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-
-./scripts/dev_container.sh build
-./scripts/dev_container.sh install-gazebo   # Gazebo 최초 1회 (~5–10분)
-./scripts/dev_container.sh init
-./scripts/dev_container.sh check-gpu        # 선택: GPU 렌더링 확인
-```
-
-### 매일 개발 (컨테이너 1개 + 터미널 2개)
-
-> **빌드 구분**: `build` = Docker **이미지** (`Dockerfile`) · `build-sim` / `colcon` = **ROS 코드** (`src/`). 시뮬 매일 켤 때는 후자만.
-
-| 터미널 | 명령 | 역할 |
-|--------|------|------|
-| — | `./scripts/dev_container.sh sim-up` | `2026-smh-sim` 생성 (없을 때만) |
-| **1** | `./scripts/dev_container.sh sim-bringup` | Gazebo + 브리지 (기본 `view:=both`) |
-| **2** | `./scripts/dev_container.sh sim-auto route_mode:=out viz:=lane` | MainPlanner 자율 + 인지 창 |
-| — | `./scripts/dev_container.sh sim-down` | 하루 작업 끝 |
-
-```bash
-# 터미널 1
-./scripts/dev_container.sh sim-bringup
-# fork만: spawn_pose:=out_fork view:=none
-
-# 터미널 2
-./scripts/dev_container.sh sim-auto route_mode:=out viz:=lane
-# In: route_mode:=in · 방향 실험: forced_turn:=left|right
-
-# 검증 (호스트, bringup 실행 중)
-./scripts/dev_container.sh verify-sim
-```
-
-| 명령 | 설명 |
-|------|------|
-| `sim-up` | 시뮬 컨테이너 `2026-smh-sim` 생성·시작 |
-| `sim-bringup` | 터미널1: build-sim + Gazebo launch (Ctrl+C → launch만 종료) |
-| `sim-auto` | 터미널2: `inference_node`(MainPlanner) + `viz:=lane` |
-| `sim-down` | 시뮬 컨테이너 삭제 |
-| `build-sim` | **ROS 워크스페이스** colcon (`src/` 코드 변경 후) |
-| `build` | Docker **이미지** (`Dockerfile`, 최초·드묾) |
-| `sim` | bringup + inference 자율주행 (한 터미널 통합 테스트) |
-| `verify-sim` | 토픽·카메라 검증 (bringup 실행 중) |
-
-시뮬 기본: 카메라 **320×180** (16:9), bringup `view:=both`, NORMAL tracker **`mask_p`**.  
-**갈림·미션:** [docs/main-planner.md](docs/main-planner.md) · [docs/fork-test-pipeline.md](docs/fork-test-pipeline.md)  
-**직접 docker/ros2 명령**: [simulation-setup.md §4.8](docs/simulation-setup.md#48-직접-명령어-치트시트-스크립트-없이)
-
----
-
-## 저장소 구조
-
-```
-2026-SMH/
-├── docs/
-│   ├── README.md          # 문서 목차
-│   ├── collaboration.md   # ★ 브랜치·PR·충돌 방지 (팀원 필독)
-│   ├── roles.md           # 역할 분담
-│   ├── meetings/          # 회의록
-│   ├── simulation-setup.md # ★ PC 시뮬 재현 가이드 (팀원 필독)
-│   ├── simulation.md       # 트러블슈팅·GPU
-│   └── competition.md     # 대회 정보
-├── Dockerfile             # PC 개발용 (22.04 + Humble)
-├── docker-compose.yml
-├── config/
-│   └── vehicle_config.yaml # 팀 카메라 320×180 (init → src/config 링크)
-├── scripts/
-│   ├── init_workspace.sh  # D-Racer-Kit clone + src/ 링크
-│   ├── dev_container.sh   # ★ PC: Docker 빌드·시뮬·검증
-│   ├── verify_sim.sh      # 시뮬 토픽 검증
-│   ├── check_sim_gpu.sh   # GPU 렌더링 확인
-│   └── board_sync.sh      # ★ 보드: pull + init + build
-├── external/              # D-Racer-Kit (Git 제외, init 시 자동 clone)
-├── vendor/
-│   └── limo_car/          # LIMO Gazebo 모델 (레포 포함, 시뮬용)
-└── src/
-    ├── inference/         # ★ 팀 자율주행 패키지 (Git 추적)
-    │   ├── inference/
-    │   │   ├── types.py
-    │   │   ├── pipeline.py
-    │   │   ├── inference_node.py
-    │   │   └── modules/
-    │   └── launch/
-    └── dracer_sim/        # ★ Gazebo 시뮬 (D-Racer 토픽 호환)
-        ├── launch/
-        ├── urdf/
-        └── models/
-```
-
-주최측 패키지(camera, control 등)는 `init_workspace.sh`가 `src/`에 심볼릭 링크합니다.
-
----
-
-## 역할 분담
-
-| 담당 | 모듈 | 파일 |
-|------|------|------|
-| **안승현** (임시) / **장원태** | 차선 인지 | `modules/lane_detection.py` |
-| **장원정** | 신호등·표지판 | `modules/traffic_sign.py` |
-| **안승현** | ArUco 검출 · 시뮬·문서 | `modules/aruco/detector.py` |
-| **박성준** | ArUco 정지 | `modules/aruco/stop_logic.py` |
-| **양서준** | MainPlanner · PP/mask · In/Out | `pipeline.py` + `config/main_planner.yaml` |
-
-상세: [docs/roles.md](docs/roles.md)
-
----
-
-## 데이터 흐름
-
-```
-/camera/image/compressed
-        │
-        ▼
-  inference_node → pipeline.MainPlanner.step()
-        │            (lane / traffic / aruco 직접 결과 전달)
-        ▼
-  mask_p / PP + mission state  →  /control  →  control_node
-        └──────── 검증용 /perception/lane, /debug/planner, /debug/aruco
-```
-
-코스: `route_mode:=in|out` (launch) · 게인: `config/main_planner.yaml`  
-시뮬 프로파일 `planner_profile:=sim` / 실차 `:=real` (각 launch가 설정).
-
----
-
-## 실행 (Docker 권장)
-
-```bash
-# 호스트 — 팀 표준
-./scripts/dev_container.sh sim-bringup
-./scripts/dev_container.sh sim-auto route_mode:=out viz:=lane
-
-# 또는 한 터미널
-./scripts/dev_container.sh sim
-```
-
-실기(D3-G)에서:
-
-```bash
-source install/setup.bash
-
-# 수동 주행 (camera + monitor)
-ros2 launch inference manual_driving.launch.py
-
-# 자율주행 (camera + monitor + inference · planner_profile=real)
-ros2 launch inference auto_driving.launch.py
-# 코스: route_mode:=in|out
-```
-
-웹 모니터: `http://<WEB_HOST>:5000` (`src/config/vehicle_config.yaml`)  
-플래너: `ros2 topic echo /debug/planner` · ArUco: `/debug/aruco` — [docs/board-workflow.md](docs/board-workflow.md)
-
-> `~/D-Racer-Kit`에서 camera/monitor를 따로 실행하지 마세요. 장치 충돌로 영상이 멈춥니다.
-
----
-
-## 브랜치 규칙 (필수)
-
-> 상세: [docs/collaboration.md](docs/collaboration.md) §1
-
-1. **`main` 직접 push 금지** — PR merge로만 반영
-2. **`feature/이름-기능` 브랜치**에서만 개발 → commit → push → **PR**
-3. **한 PR = 담당 `modules/` 한 모듈** (작은 PR)
-4. merge 후 보드에서 `./scripts/board_sync.sh`로 `main` 테스트
-
-```
-main → feature/wontae-lane → PR → merge → board_sync.sh
-```
-
----
-
-## 문서
-
-- [문서 목차](docs/README.md)
-- [협업 가이드](docs/collaboration.md) ★
-- [역할 분담](docs/roles.md) · [회의록 2026-07-10](docs/meetings/2026-07-10.md)
-- [MainPlanner](docs/main-planner.md) ★ · [갈림 파이프라인](docs/fork-test-pipeline.md)
-- [보드 개발·주행 가이드](docs/board-workflow.md) ★
-- [보드 지연·sim2real](docs/board-latency-and-sim2real.md)
-- [셋업 가이드](docs/setup.md)
-- [개발 환경 규약 · Docker](docs/dev-environment.md) ★
-- [시뮬레이터 재현 가이드](docs/simulation-setup.md) ★
-- [시뮬레이터 트러블슈팅](docs/simulation.md)
-- [대회 정보](docs/competition.md)
-- [플랫폼·보드 스펙 (D3-G)](docs/hardware-board.md)
-- [카메라 스펙 (C920e)](docs/hardware-camera.md)
-- [참고 링크](docs/references.md)
-
----
-
-## 주최측 제공 자료
-
-- 공식 ROS2: https://github.com/topst-development/D-Racer-Kit/tree/release/v1.0.0
-- 참고 영상: https://drive.google.com/file/d/1QpnQdkiiYtEs1k2Ll4sRCjBB_1pBNbmG/view
+기존 팀 작업은 PR로 검토하고 main에 직접 push하지 않는다. 원본 DB3, 사진, 복구 번들, 로컬 실행 결과는 저장소 밖 또는 Git 제외 경로에 둔다.

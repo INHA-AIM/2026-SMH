@@ -1,5 +1,7 @@
 # 보드 지연 · 연산 과부하 · 시뮬↔실차 괴리 (2026-07-11 실측)
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > **현재 main (2026-07-15):** 제어는 `MainPlanner` 인프로세스 (`tracker.normal: mask_p`,
 > 시뮬 `cruise_throttle: 0.33`, 실차 `planner_profile: real`).  
 > 아래 Hz·ms 수치는 **07-11 보드 실측**이며 병목 진단용이다. YAML 숫자는 그 이후 갱신됐을 수 있다.

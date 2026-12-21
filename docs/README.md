@@ -2,7 +2,11 @@
 
 > 팀 레포 문서 진입점. **처음 오는 팀원**은 [../README.md](../README.md) 빠른 시작부터 보세요.
 
-## 누가 무엇을 읽나
+## 통합 버전
+
+[실행 명령](../README.md) · [새 PC와 보드 설치](setup.md) · [보드 점검](board-workflow.md) · [시험 결과](validation.md) · [Replay 수치](replay-results.csv)
+
+## 대회 당시 설계와 참고 기록
 
 | 대상 | 1순위 | 2순위 |
 |------|--------|--------|

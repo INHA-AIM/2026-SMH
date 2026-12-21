@@ -1,358 +1,57 @@
-# 보드 개발·주행 가이드
+# D3-G 보드 점검과 벤치 시험
 
-> **대상**: D3-G 보드에서 코드를 받아 빌드하고 주행 테스트하는 팀원  
-> **작업 루트**: `~/2026-SMH` (기존 `~/D-Racer-Kit`은 공식 패키지 공급원으로만 사용)
+검증 대상은 TOPST D3-G, Ubuntu 22.04 ARM64, ROS 2 Humble, D-Racer-Kit v1.0.0이다. 2026-12-22까지 보드에서 빌드·테스트·bag 추론을 확인했다. C920e 영상 수신과 모터·서보 실동작은 미확인이다. 트랙 주행용 설정을 확정하려면 별도 시험이 필요하다.
 
----
+## 설치 확인
 
-## 한 줄 요약
-
-```bash
-cd ~/2026-SMH
-./scripts/board_sync.sh
-source install/setup.bash
-ros2 launch inference auto_driving.launch.py
-# = camera + control_node + inference_node(MainPlanner → /control)
-#   + battery + joystick + monitor(웹 관측)
-```
-
-### 실차 launch에 올라가는 노드
-
-| 노드 | 필수? | 설명 |
-|------|-------|------|
-| `camera_node` | 필수 | USB 카메라 |
-| `control_node` | 필수 | `/control` → 모터 |
-| `inference_node` | 필수 | MainPlanner → `/control` (+ `/perception/lane` 검증용) |
-| `joystick_node` | 권장 | E-Stop |
-| `battery_node` | 권장 | 배터리 |
-| `monitor_node` | 선택 | PC 브라우저로 보드·영상 확인 (`http://<보드IP>:5000`). **없어도 주행 가능** |
-
-**실행하지 말 것:** `lane_control_node` (레거시 — MainPlanner와 `/control` 충돌).
-
-시뮬 전용(`sim_*`, Gazebo)은 보드에서 실행하지 않음.  
-전체 비교: [lane-perception-topic.md §2](./lane-perception-topic.md) · [main-planner.md](./main-planner.md)
-
----
-
-## 1. 디렉터리 관계
-
-```
-~/2026-SMH/                 ← ★ 작업 루트
-├── config/vehicle_config.yaml
-├── external/D-Racer-Kit → ~/D-Racer-Kit  (심볼릭 링크, 또는 init 시 clone)
-├── src/
-│   ├── inference/          ← ★ 팀 자율주행 (Git)
-│   ├── dracer_sim/         ← ★ Gazebo 시뮬 (Git)
-│   ├── limo_car/  → vendor/limo_car
-│   ├── camera/    → external/D-Racer-Kit/src/camera
-│   └── ...
-├── vendor/limo_car/        ← LIMO URDF·mesh (Git)
-└── install/                ← colcon 빌드 결과
-```
-
-| 경로 | 역할 |
-|------|------|
-| `~/D-Racer-Kit` | 공식 ROS2 패키지 원본 (수정하지 않음) |
-| `~/2026-SMH` | 팀 워크스페이스 — 개발·주행 |
-| `~/2026-SMH/src/inference/` | 팀 자율주행 코드 |
-| `~/2026-SMH/src/dracer_sim/` | Gazebo 시뮬 (D-Racer 토픽 호환) |
-| `~/2026-SMH/install/` | 빌드 결과 |
-
-**PC에서 모듈 검증** (보드 전): [simulation-setup.md](./simulation-setup.md) §4 — 터미널1 `sim-bringup`, 터미널2 `sim-auto route_mode:=out viz:=lane`
-
-실차 자율: `ros2 launch inference auto_driving.launch.py` (`planner_profile: real`).  
-코스: `route_mode:=in|out`. 디버그: `/debug/planner`, `/debug/aruco`.
-
----
-
-## 2. 보드 최초 셋업 (1회)
-
-### Case A — `~/D-Racer-Kit`이 이미 있는 경우 (권장)
-
-공식 가이드로 D-Racer-Kit 세팅을 마쳤다면, **다시 clone하지 않고** 링크만 연결합니다.
+기존 `~/2026-SMH`, `~/D-Racer-Kit`, `~/2026-SMH-team-new`를 그대로 두고 [새 폴더에 설치](setup.md)한다. 시험 폴더는 `~/2026-SMH-integration`이다. 공식 Kit의 src를 독립적으로 관리한다. 보드에는 colcon, ROS 메시지·launch 및 cv_bridge, Python OpenCV와 ArUco, GStreamer, numpy, PyYAML, onnxruntime, smbus2, Flask, pytest, flock이 필요하다. 설치된 버전과 사용 중인 작업 트리를 확인한다.
 
 ```bash
-cd ~
-
-# 1) 팀 레포 clone
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-
-# 2) 기존 D-Racer-Kit 재사용
-# external/D-Racer-Kit이 이미 clone 디렉터리면 먼저 제거
-rm -rf external/D-Racer-Kit
-mkdir -p external
-ln -sfn ~/D-Racer-Kit external/D-Racer-Kit
-
-# 3) 워크스페이스 구성 + 빌드
-./scripts/board_sync.sh --no-pull
+cd ~/2026-SMH-integration
+git status --short --branch
+./run.sh build
+./run.sh test
+source /opt/ros/humble/setup.bash
+source install/local_setup.bash
+ros2 pkg prefix control
+ros2 pkg prefix inference
+python3 -c 'import cv2, onnxruntime as ort; print(cv2.__version__, hasattr(cv2, "aruco"), ort.__version__)'
+for el in v4l2src jpegdec videoscale appsink; do gst-inspect-1.0 "$el" >/dev/null || break; done
 ```
 
-### Case B — 처음부터 시작하는 경우
+두 패키지 모두 이 폴더의 install 아래여야 한다. USB 카메라를 연결한 다음 `v4l2-ctl --list-devices`에서 장치 이름과 영상 캡처 기능을 확인한다. [vehicle_config.yaml](../config/vehicle_config.yaml) 기본은 `/dev/video1`, 320×180이다. 인코더·디코더 장치와 구분한다. [Kit 패치](../patches/)의 초기값은 화이트밸런스 3400, gain 4, 초점 29다. 장착 각도와 V4L2 지원 범위를 먼저 확인한다.
 
-`external/D-Racer-Kit`이 없으면 `init_workspace.sh`가 자동으로 clone합니다.
+## 1. 관찰 모드
+
+기존 보드 프로세스와 다른 제어 노드가 동작 중이면 시험하지 않는다. 카메라 연결을 확인하고 `./run.sh real` 또는 `./run.sh real --route out`으로 시작한다. 별도 터미널에서 같은 작업 트리의 환경을 로드하고 아래를 확인한다.
 
 ```bash
-cd ~
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-./scripts/board_sync.sh --no-pull
-```
-
-### 셋업 확인
-
-```bash
-cd ~/2026-SMH
-source install/setup.bash
-
-# 수동 주행 (조이스틱) — camera + monitor 포함
-ros2 launch inference manual_driving.launch.py
-
-# 자율주행 (팀 파이프라인) — camera + monitor + inference 포함
-ros2 launch inference auto_driving.launch.py
-```
-
-> **주의**: `ros2 launch control auto_driving.launch.py`는 주최측 launch입니다.  
-> 팀은 **`ros2 launch inference auto_driving.launch.py`** 를 사용합니다.
-
-팀 launch에는 `monitor_node`가 포함되어 있습니다.  
-웹 모니터: `http://<WEB_HOST>:<WEB_PORT>` (`src/config/vehicle_config.yaml`, 예: `http://10.0.0.23:5000`)
-
-**절대 하지 말 것**: `~/D-Racer-Kit`에서 `camera_node` / `monitor_node`를 따로 실행하는 것.  
-장치가 점유되면 카메라 프레임이 안 나오고, `/debug/aruco`도 비어 보입니다.
-
----
-
-## 3. 팀원 개발 흐름 (표준)
-
-팀 표준은 **PC에서 PR → 보드에서 `main` 테스트**입니다.
-
-```
-PC (Docker)                    GitHub                    D3-G 보드
-───────────                    ──────                    ─────────
-feature 브랜치 개발    →    PR 생성·merge    →    board_sync.sh → launch
-modules/ 수정                  main 반영                  주행 테스트
-```
-
-### 3.1 PC에서 개발 (권장)
-
-```bash
-cd ~/projects/2026-seame-hackathon/2026-SMH   # 또는 개인 clone 경로
-
-git checkout main && git pull origin main
-git checkout -b feature/wontae-lane           # 담당자별 브랜치
-
-# modules/ 수정 후 PR 전 검증
-./scripts/dev_container.sh check
-
-git add src/inference/inference/modules/lane_detection.py
-git commit -m "feat(lane): HSV 기반 차선 중심 추정"
-git push -u origin feature/wontae-lane
-
-# GitHub에서 PR 생성 → 팀장 merge
-```
-
-상세 Git 규약: [collaboration.md](./collaboration.md)
-
-### 3.2 merge 후 보드에서 테스트
-
-```bash
-cd ~/2026-SMH
-./scripts/board_sync.sh          # pull + init + build
-source install/setup.bash
-ros2 launch inference auto_driving.launch.py
-```
-
-보드에서는 **feature 브랜치로 주행 테스트하지 않습니다.** merge된 `main`만 사용합니다.
-
-**HSV (인지 마스크):** 실차 프로필만 보드에 적용. `config/lane_vision.yaml`에서 `hsv.active: real_car`와 평탄화 채널(`hsv.white` …) 확인 → [hsv-profiles.md](./hsv-profiles.md) §4.
-
-### 3.3 ArUco 보드 테스트 (검증됨)
-
-인쇄 크기(10 cm / 15 cm)는 **거리 계산에 쓰지 않습니다.**  
-반드시 **`DICT_6X6_50` / ID `3`** 마커여야 정지합니다.
-
-```bash
-cd ~/2026-SMH
-./scripts/board_sync.sh
-source install/setup.bash
-
-# 터미널 1 — 팀 launch만 (D-Racer-Kit 노드 별도 실행 금지)
-ros2 launch inference auto_driving.launch.py
-
-# 터미널 2 — 카메라 발행 확인 (~30 Hz)
+source /opt/ros/humble/setup.bash
+source install/local_setup.bash
+export ROS_DOMAIN_ID=72 ROS_LOCALHOST_ONLY=1
+ros2 node list
 ros2 topic hz /camera/image/compressed
-
-# 터미널 3 — ArUco 디버그
-ros2 topic echo /debug/aruco
+ros2 topic echo --once /debug/planner
+ros2 topic info /control
 ```
 
-| 확인 | 기대 |
-|------|------|
-| 모니터 | `http://10.0.0.23:5000` (또는 `WEB_HOST`)에서 카메라 영상 |
-| `/debug/aruco` | 마커를 들면 `detected=1 marker_id=3` → ~0.15 s 후 `should_stop=1` |
-| 마커 제거 | ~1.5 s 후 `should_stop=0` |
+`topic hz`를 Ctrl+C로 끝낸 후 나머지 명령을 실행한다. 카메라·모니터·인지 노드와 영상 갱신을 확인한다. `/control`은 발행자가 0개여야 한다. 모니터가 구독하므로 토픽 이름만으로는 구동 여부를 판단할 수 없다. 현재 모니터는 보드의 5000번 포트에서 동작하도록 설정되어 있어 신뢰하는 네트워크에서 사용한다. 영상 시각, 녹색 출발 대기, 적색 정지, 차선 유실 처리를 관찰하고 종료한다.
 
-처음에는 정차 상태에서 마커만 비추는 편이 안전합니다.
+## 2. 구동 허용 조건
 
----
+- 시험 직전에 현장 담당자가 차체 고정, 모든 바퀴의 지면 이격, 주변 정리, 즉시 전원 차단 가능 상태를 다시 확인한다. 카메라와 전원, 배선, I2C 장치, 제어 프로세스 중복 여부를 확인한다.
+- 구동 전 `./run.sh test`에서 명령 지연·중복·비정상값·비상 정지·종료·시간 제한 시험이 통과해야 한다. 이 검증은 모의 드라이버를 사용한다.
+- 확인 후 `./run.sh real --enable-motion`으로 한 번의 짧은 시험을 한다. 카메라 시야에 정상적인 경로와 출발 신호를 제시한다. 검출이 안 되면 정지 상태를 유지하고 관찰 모드로 돌아간다. 허용 플래그만으로 즉시 출발하지 않는다.
+- 조향 중립과 방향, 바퀴 회전, 정지 명령의 실동작을 담당자가 확인한다. 이상 시 즉시 전원을 차단한다. Ctrl+C 후에도 바퀴 정지와 중립, 프로세스 종료를 직접 확인한다. 현장 확인을 마치기 전에는 바닥 주행을 하지 않는다.
 
-## 4. 담당 모듈 (수정 가능 파일)
+## 소프트웨어 동작 범위
 
-| 담당 | 파일 |
-|------|------|
-| **안승현(임시)** / 장원태 | `src/inference/inference/modules/lane_detection.py` |
-| 장원정 | `src/inference/inference/modules/traffic_sign.py` |
-| 안승현 | `src/inference/inference/modules/aruco/detector.py` |
-| 박성준 | `src/inference/inference/modules/aruco/stop_logic.py` |
-| **양서준** | `src/inference/inference/pipeline.py` (MainPlanner) · `config/main_planner.yaml` |
+| 조건 | 구현 |
+|---|---|
+| 출발·적색 | 녹색 3프레임 연속 확인, 시간 경과만으로 출발하지 않음. 적색 후 다시 녹색 대기 |
+| 경로·영상 | 경로 유실 즉시 정지. 입력 누락, 중복 시각, 디코딩 오류, 실차 영상 나이 0.65초 초과 시 정지하고 새 출발 신호 대기 |
+| 조향 | 플래너가 중립 0.1을 더하고 Kit가 그 중립을 기준으로 한 번 반전. 시뮬레이션은 중립 0 |
+| Kit | 새 제어 메시지가 0.3초 넘게 없거나 발행자가 한 개가 아니면 제어 타이머가 중립·정지 명령을 보냄. 비상 정지는 재시작 전까지 유지 |
+| 거치 시험 | 자율 제어 스로틀 상한 0.12, 첫 양의 출력부터 3초 경과 시 제어 타이머에서 중립·정지. 실행 도구는 출발 대기 포함 30초에 SIGINT 요청 |
 
-**건드리지 말 것** (팀장 통합 / 양서준 플래너 영역 혼동 방지):
-
-- `inference_node.py`, `types.py`, `lane_adapters.py` — 팀장
-- MainPlanner FSM·PP 게인 — 양서준 (인지 작업 시 건드리지 않음)
-
-### 모듈만 수정 후 빠른 빌드
-
-```bash
-cd ~/2026-SMH
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select inference
-source install/setup.bash
-ros2 launch inference auto_driving.launch.py
-```
-
----
-
-## 5. 보드에서 직접 개발할 때 (비권장, 가능)
-
-긴급 수정이 필요하면 보드에서도 개발할 수 있지만, **`main` 직접 push는 금지**입니다.
-
-```bash
-cd ~/2026-SMH
-
-git checkout main
-git pull origin main
-git checkout -b feature/seunghyun-aruco-detect
-
-# modules/ 수정 후
-git add src/inference/inference/modules/aruco/detector.py
-git commit -m "feat(aruco): add marker detection"
-git push -u origin feature/seunghyun-aruco-detect
-
-# GitHub에서 PR 생성 → 팀장 merge
-```
-
-### Cursor / Claude Code / Codex 사용 시
-
-작업 디렉터리를 **`~/2026-SMH`** 로 지정하세요. `~/D-Racer-Kit`에서 실행하지 않습니다.
-
-```bash
-cd ~/2026-SMH
-claude
-# 또는 Cursor / Codex 채팅에서 동일 경로로 작업
-```
-
-Claude·Cursor·Codex에게 지시할 때는 **담당 `modules/` 파일만** 수정하도록 명시하세요.
-
-보드·PC에서 **PR까지** 맡기려면 **`gh` 설치 + `gh auth login`** 이 필요합니다.  
-설치·프롬프트 예시·본문 템플릿: **[collaboration.md §1.7](./collaboration.md#17-github-cli-gh-설치--인증--pr)**.
-
----
-
-## 6. `board_sync.sh`가 하는 일
-
-| 단계 | 내용 |
-|------|------|
-| `git pull --ff-only` | 최신 `main` 반영 (`--no-pull`이면 생략) |
-| `init_workspace.sh` | `external/D-Racer-Kit/src/*`에서 `src/*`로 심볼릭 링크 |
-| `colcon build` | 팀 `inference` + 공식 패키지 한 번에 빌드 |
-
-```bash
-./scripts/board_sync.sh          # pull + init + build (일반)
-./scripts/board_sync.sh --no-pull  # init + build only (최초 셋업·로컬 변경 테스트)
-```
-
----
-
-## 7. 자주 하는 실수
-
-| 실수 | 올바른 방법 |
-|------|-------------|
-| `~/D-Racer-Kit`에서 Claude 실행 | `~/2026-SMH`에서 실행 |
-| `control` launch 사용 | `inference` launch 사용 |
-| `~/D-Racer-Kit`에서 camera/monitor 따로 실행 | 팀 launch만 사용 (`monitor` 포함됨) |
-| 공식 패키지(`src/control` 등) 직접 수정 | 수정하지 않음 — `src/inference/`만 |
-| clone 후 `init_workspace.sh` 안 함 | `board_sync.sh` 반드시 실행 |
-| `main`에 직접 push | `feature/이름-기능` → PR |
-| `~/D-Racer-Kit/install/` 사용 | `~/2026-SMH/install/` 사용 |
-| 잘못된 ArUco 딕셔너리/ID 인쇄 | `DICT_6X6_50` ID `3`만 정지 |
-
----
-
-## 8. 트러블슈팅
-
-### `board_sync.sh` 실패
-
-```bash
-cd ~/2026-SMH
-./scripts/init_workspace.sh
-set +u && source /opt/ros/humble/setup.bash && set -u
-colcon build --symlink-install
-```
-
-### 빌드만 다시
-
-```bash
-cd ~/2026-SMH
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select inference
-source install/setup.bash
-```
-
-### `external/D-Racer-Kit` 링크 확인
-
-```bash
-ls -la ~/2026-SMH/external/D-Racer-Kit
-# → ~/D-Racer-Kit 을 가리켜야 함 (Case A)
-```
-
-### 카메라 / 모니터 / ArUco 가 전부 비어 있을 때
-
-증상: 모니터 영상 없음, `ros2 topic hz /camera/image/compressed`에 publish 없음, `/debug/aruco` 무응답.
-
-1. **구 D-Racer-Kit 노드가 장치를 잡고 있는지** 확인 후 종료:
-
-```bash
-ps aux | grep -E 'camera_node|monitor_node' | grep -v grep
-# D-Racer-Kit/install/... 경로면 종료
-pkill -f 'D-Racer-Kit/.*/camera_node|D-Racer-Kit/.*/monitor_node' || true
-fuser /dev/video1   # 비어 있어야 함
-```
-
-2. **팀 launch만** 다시 실행:
-
-```bash
-cd ~/2026-SMH
-source install/setup.bash
-ros2 launch inference auto_driving.launch.py
-```
-
-3. 확인:
-
-```bash
-ros2 topic hz /camera/image/compressed   # ~30 Hz
-curl -s -o /dev/null -w '%{http_code}\n' http://10.0.0.23:5000/   # 200
-ros2 topic echo /debug/aruco --once
-```
-
----
-
-## 관련 문서
-
-- [collaboration.md](./collaboration.md) — 브랜치·PR 규약
-- [dev-environment.md](./dev-environment.md) — PC Docker 개발 환경
-- [setup.md](./setup.md) — 전체 셋업
-- [roles.md](./roles.md) — 역할 분담
+이 시간은 소프트웨어가 검사하는 임곗값이다. 실제 정지 지연에는 스케줄링, 타이머 주기, I2C와 장치 응답이 포함된다. 출력 프로세스 자체가 죽거나 멈춘 경우, SSH만 끊긴 경우, 하드웨어 고장은 현장에서 별도로 검증한다. OUT 샘플의 추론 중앙값은 약 340ms로 제어 메시지 감시 간격보다 길다. 실제 발행 간격과 정지 응답을 측정하고, 끊김이 생기면 지연 원인을 먼저 확인한다.

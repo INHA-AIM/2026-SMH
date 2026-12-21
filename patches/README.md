@@ -30,3 +30,9 @@ Two problems:
 The patch pins the source caps to the configured `IMAGE_WIDTH`/`IMAGE_HEIGHT`
 and keeps the old unpinned pipeline as a fallback, so a camera with no native
 mode at that size still works.
+
+The team camera patch also requests fixed exposure mode, WB 3400, gain 4 and focus 29 from V4L2. Validate these settings on the attached device.
+
+## control-watchdog.patch
+
+For the autonomous launch on the stand, the Kit checks command age and sequence, the enabled flag, publisher count and the emergency stop. It caps positive throttle at 0.12 and requests neutral after three seconds of motion. Steering inversion reflects the received value around the calibrated neutral. The original manual joystick launch is separate. See [bench procedure](../docs/board-workflow.md) for the tested scope and limits.

@@ -1,5 +1,7 @@
 # 하이브리드 제어 전략 — mask ↔ paint 상호보완
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > 개정: 2026-07-16 (안승현) — ego-blob SSOT · fork capture/judgment 반영 후 **보드 실차 검증용**  
 > 런타임 코드 SSOT: [`main-planner.md`](./main-planner.md) · YAML: `config/main_planner.yaml`  
 > 인지·갈림: [`hsv-profiles.md`](./hsv-profiles.md) · [`lane-occlusion-fork-strategy.md`](./lane-occlusion-fork-strategy.md) §5.1.4 · [`out-ego-fork-shape.md`](./out-ego-fork-shape.md)  
@@ -138,7 +140,7 @@ route:
   out_fork_require_capture: true
 ```
 
-실차 기하: [`main_planner.real_car.yaml`](../config/main_planner.real_car.yaml) (`wheelbase` 0.175 등) + [`board-freeze-control.md`](./board-freeze-control.md).
+실차 기하: [`main_planner.real_car.yaml`](archive/main_planner.real_car.yaml) (`wheelbase` 0.175 등) + [`board-freeze-control.md`](./board-freeze-control.md).
 
 ### 피드백에 남기면 좋은 것 (짧게)
 

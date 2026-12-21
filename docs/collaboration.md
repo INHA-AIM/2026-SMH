@@ -412,45 +412,7 @@ ros2 launch inference auto_driving.launch.py
 
 ## 5. D3-G 보드 셋업
 
-> 전체 흐름(셋업·주행·Claude 사용): **[board-workflow.md](./board-workflow.md)** ★
-
-### 최초 1회 (`~/D-Racer-Kit`이 이미 있는 경우)
-
-```bash
-cd ~
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-
-mkdir -p external
-ln -sfn ~/D-Racer-Kit external/D-Racer-Kit
-
-./scripts/board_sync.sh --no-pull   # clone 직후엔 pull 생략
-```
-
-> `external/D-Racer-Kit`이 이미 clone 디렉터리인 경우 `rm -rf external/D-Racer-Kit` 후 링크하세요.
-
-### 최초 1회 (D-Racer-Kit이 없는 경우)
-
-```bash
-cd ~
-git clone https://github.com/INHA-AIM/2026-SMH.git
-cd 2026-SMH
-chmod +x scripts/*.sh
-./scripts/board_sync.sh --no-pull   # init_workspace.sh가 D-Racer-Kit을 clone
-```
-
-### 이후 매번 (main merge 반영)
-
-```bash
-cd ~/2026-SMH
-./scripts/board_sync.sh
-```
-
-> **Note**: `ros2 launch control auto_driving.launch.py`는 주최측 D-Racer-Kit launch입니다.  
-> 팀 inference 파이프라인은 **`ros2 launch inference auto_driving.launch.py`** 를 사용하세요.
-
----
+[독립 설치](setup.md)와 [보드 관찰·거치 시험](board-workflow.md)을 따른다. 기존 Kit 설치와 팀 패치가 적용된 Kit 파일을 공유하지 않는다.
 
 ## 6. 충돌이 날 때
 

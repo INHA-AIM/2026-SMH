@@ -1,5 +1,7 @@
 # HSV 프로필 (시뮬 · 실차)
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > OpenCV HSV (H: 0–179, S/V: 0–255). 런타임·튜너 SSOT = [`config/lane_vision.yaml`](../config/lane_vision.yaml) `hsv:`  
 > 관련: [vision_tune/README.md](../scripts/vision_tune/README.md) · [hardware-camera.md](./hardware-camera.md) · [board-workflow.md](./board-workflow.md)
 

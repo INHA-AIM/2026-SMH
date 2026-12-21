@@ -1,5 +1,7 @@
 # Gazebo 시뮬레이터 (D-Racer)
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > **팀원 재현 가이드**: [simulation-setup.md](./simulation-setup.md) ★  
 > 마지막 업데이트: 2026-07-15  
 > 패키지 상세: [`../src/dracer_sim/README.md`](../src/dracer_sim/README.md)  

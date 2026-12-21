@@ -1,5 +1,7 @@
 # D-Racer ↔ LIMO 조향·기하 스펙 (제어 튜닝 참고)
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > 작성: 2026-07-11  
 > 목적: 시뮬(LIMO Ackermann)에서 잡은 조향·속도 게인을 **실차(D-Racer)에 옮길 때** 참고할 하드웨어·기하 차이  
 > 관련: [hardware-board.md](./hardware-board.md) · [simulation.md](./simulation.md) · [lane-drive-strategy.md](./lane-drive-strategy.md) · [`control_bridge.yaml`](../src/dracer_sim/config/control_bridge.yaml)
@@ -171,7 +173,7 @@ d_{\mathrm{rc}} = L + d_{\mathrm{cf}}
 
 | 플랫폼 | \(L\) | \(d_{\mathrm{cf}}\) | **\(d_{\mathrm{rc}}\)** | 플래너 키 |
 |--------|-------|---------------------|-------------------------|-----------|
-| **D-Racer 실차** | 0.175 | 0.025 | **0.200 m** | [`main_planner.real_car.yaml`](../config/main_planner.real_car.yaml) `path.perception_to_rear_axle_x_m` |
+| **D-Racer 실차** | 0.175 | 0.025 | **0.200 m** | [`main_planner.real_car.yaml`](archive/main_planner.real_car.yaml) `path.perception_to_rear_axle_x_m` |
 | **LIMO Gazebo** | 0.240 | 0.025 | **0.265 m** | [`main_planner.yaml`](../config/main_planner.yaml) 동키 · [`sim_interface.yaml`](../src/dracer_sim/config/sim_interface.yaml) `mount.ahead_front_axle_m` |
 
 사용:

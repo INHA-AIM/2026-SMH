@@ -1,5 +1,7 @@
 # Gazebo 시뮬 — 팀원 PC 재현 가이드
 
+> 대회 당시 참고 기록이다. 최신 실행은 [통합 안내](../README.md), 설정은 [profiles.real](../config/main_planner.yaml), 검증 범위는 [시험 결과](validation.md)를 따른다.
+
 > **이 문서만 따라하면** `git clone` 한 대로 Docker에서 LIMO + CW 트랙 시뮬을 실행할 수 있습니다.  
 > 트러블슈팅·GPU: [simulation.md](./simulation.md) · 패키지 상세: [../src/dracer_sim/README.md](../src/dracer_sim/README.md)
 

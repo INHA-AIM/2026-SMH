@@ -1,3 +1,4 @@
+# Historical setup notes only. Active configuration is config/main_planner.yaml profiles.real.
 # Board / D-Racer overlay — merge mentally with main_planner.yaml SSOT.
 # Do not replace fork / mask_hard_wide logic; only geometry, speed, delay, trim.
 #
