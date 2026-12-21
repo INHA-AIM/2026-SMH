@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Internal entry after host preflight. Do not source other ROS workspaces.
+set -eo pipefail
+target=$1
+cmd=$2
+shift 2
+source /opt/ros/humble/setup.bash
+if [[ $cmd == build ]]; then
+  packages=(inference camera control joystick monitor battery)
+  if [[ $target == pc ]]; then packages+=(dracer_sim); fi
+  colcon build --base-paths src --symlink-install --packages-up-to "${packages[@]}"
+fi
+source install/local_setup.bash
+case "$cmd" in
+  build)
+    python3 -c 'from inference.inference_node import InferenceNode; from camera.camera_node import CameraNode; from control.control_node import ControlNode; import joystick.joystick_node, monitor.monitor_node, battery.battery_node'
+    ros2 launch inference auto_driving.launch.py --show-args
+    if [[ $target == pc ]]; then
+      gzserver --version
+      ros2 launch dracer_sim sim_auto_driving.launch.py --show-args
+    fi
+    ;;
+  test)
+    export PYTHONPATH="$PWD/src/dracer_sim:${PYTHONPATH:-}"
+    exec python3 -m pytest -q src/inference/test src/dracer_sim/test "$@"
+    ;;
+  replay)
+    exec python3 tools/replay.py "$@"
+    ;;
+  sim)
+    if [[ ${1:-} == --headless ]]; then
+      shift
+      exec xvfb-run -a -s "-screen 0 1024x768x24" ros2 launch dracer_sim sim_auto_driving.launch.py \
+        headless:=true view:=none viz:=off use_lane_view:=false "$@"
+    fi
+    exec ros2 launch dracer_sim sim_auto_driving.launch.py view:=none viz:=lane "$@"
+    ;;
+  real)
+    [[ $target == board && $(uname -m) == aarch64 ]] || exit 2
+    motion=false
+    route=()
+    while (( $# )); do
+      case "$1" in
+        --enable-motion) motion=true ;;
+        --route) shift; [[ $1 == in || $1 == out ]] || exit 2; route=("route_mode:=$1") ;;
+        *) echo "Unknown option $1" >&2; exit 2 ;;
+      esac
+      shift
+    done
+    device=$(python3 -c "import yaml;print(yaml.safe_load(open('config/vehicle_config.yaml'))['USB_CAM_DEVICE'])")
+    [[ -c "$device" ]] || { echo "카메라 확인 필요 $device" >&2; exit 1; }
+    if $motion; then
+      [[ -c /dev/i2c-3 ]] || { echo 'I2C 장치 없음' >&2; exit 1; }
+      git -C external/D-Racer-Kit apply --reverse --check "$PWD/patches/control-watchdog.patch"
+    fi
+    export ROS_DOMAIN_ID=72 ROS_LOCALHOST_ONLY=1
+    exec flock -n /tmp/seame-real.lock ros2 launch inference auto_driving.launch.py "enable_motion:=$motion" "${route[@]}"
+    ;;
+  *) exit 2 ;;
+esac
