@@ -130,6 +130,7 @@ def evaluate(bag, planner, dest, stride=1, limit=None):
     if not rows:
         raise ValueError(f'No {CAMERA} messages in {bag}')
     summary = dict(session=bag.name, stride=stride, controls=controls,
+                   require_green=planner.config.require_green_to_start, trim=planner.steer_trim,
                    route=planner.config.route_mode.value, tracker=planner.config.normal_tracker,
                    **summarize(rows, planner.steer_trim))
     (dest/'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -141,6 +142,8 @@ def main():
     parser.add_argument('session', help='alias, folder name or rosbag2 directory')
     parser.add_argument('--route', choices=['in', 'out'])
     parser.add_argument('--tracker', choices=['mask_p', 'pp', 'hybrid', 'stanley'])
+    parser.add_argument('--tracking-only', action='store_true',
+                        help='offline tracker comparison without mission stop gates')
     parser.add_argument('--stride', type=int, default=1)
     parser.add_argument('--limit', type=int)
     args = parser.parse_args()
@@ -149,6 +152,8 @@ def main():
     bag = resolve_bag(args.session)
     route = args.route or ROUTES.get(bag.name)
     cfg = load_planner_config(ROOT/'config/main_planner.yaml', route_mode=route, profile='real')
+    if args.tracking_only:
+        cfg = replace(cfg, require_green_to_start=False, stop_on_red=False, stop_on_aruco=False)
     if args.tracker:
         cfg = replace(cfg, normal_tracker=args.tracker)
     trim = float(yaml.safe_load((ROOT/'config/vehicle_config.yaml').read_text())['STEER_TRIM'])

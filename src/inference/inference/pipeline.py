@@ -145,6 +145,7 @@ class PlannerConfig:
     # IN needs paint (yellow) centerline here — road COM alone drifts off the ring.
     circle_tracker: str = 'pp'
     require_green_to_start: bool = False
+    green_confirm_frames: int = 1
     stop_on_red: bool = False
     # When false: still detect ArUco for debug, but keep lane follow (no hard stop).
     stop_on_aruco: bool = True
@@ -382,6 +383,7 @@ def load_planner_config(
         ),
         circle_tracker=str(rb.get('circle_tracker', 'pp') or 'pp').strip().lower(),
         require_green_to_start=bool(signals.get('require_green_to_start', False)),
+        green_confirm_frames=max(1, int(signals.get('green_confirm_frames', 1))),
         stop_on_red=bool(signals.get('stop_on_red', False)),
         stop_on_aruco=bool(signals.get('stop_on_aruco', True)),
         command_watchdog_sec=max(0.1, float(safety.get('command_watchdog_sec', 0.5))),
@@ -389,7 +391,7 @@ def load_planner_config(
         log_state_changes=bool(debug.get('log_state_changes', True)),
         log_decision_changes=bool(debug.get('log_decision_changes', True)),
         debug_publish_hz=max(0.1, float(debug.get('publish_hz', 2.0))),
-        normal_tracker=str(tracker.get('normal', 'pp')).strip().lower(),
+        normal_tracker=str(tracker.get(mode.value, tracker.get('normal', 'pp'))).strip().lower(),
         mask_steer_k=max(0.01, float(mask.get('steer_k', 2.0))),
         mask_steer_law=str(mask.get('steer_law', 'sim_v2') or 'sim_v2').lower(),
         mask_steer_alpha=float(np.clip(mask.get('steer_alpha', 0.4), 0.01, 1.0)),
@@ -543,6 +545,7 @@ class MainPlanner:
             if self.config.require_green_to_start
             else DrivingState.NORMAL
         )
+        self._green_frames = 0
         self._aruco_stop = aruco_detection.StopDebouncer()
         self.desired_turn = TurnSign.UNKNOWN
         self._sign_candidate = TurnSign.UNKNOWN
@@ -2066,6 +2069,7 @@ class MainPlanner:
         dt = self.config.nominal_control_dt_sec if dt_sec is None else max(0.0, dt_sec)
         pp = self._pure_pursuit(color_path, dt, apply_rate_limit=False)
         if not pp.valid:
+            self._last_mask_debug = {'hybrid_w': 1.0, 'hybrid_mode': 'mask'}
             return self._mask_com_pursuit(
                 lane,
                 dt,
@@ -2415,8 +2419,13 @@ class MainPlanner:
             else max(0.0, now_sec - self._roundabout_started_at)
         )
 
-        if self.state is DrivingState.WAIT_GREEN and traffic.signal is TrafficSignal.GREEN:
-            self._set_state(DrivingState.NORMAL, now_sec)
+        if self.config.require_green_to_start and self.config.stop_on_red and traffic.signal is TrafficSignal.RED:
+            self._set_state(DrivingState.WAIT_GREEN, now_sec)
+        if self.state is DrivingState.WAIT_GREEN:
+            self._green_frames = self._green_frames + 1 if traffic.signal is TrafficSignal.GREEN else 0
+            if self._green_frames >= self.config.green_confirm_frames:
+                self._green_frames = 0
+                self._set_state(DrivingState.NORMAL, now_sec)
 
         color_path, path_source, path_confidence = self._color_path(lane)
 
@@ -2649,7 +2658,7 @@ class MainPlanner:
                     )
                     path_source = (
                         PathSource.MASK_DRIVABLE
-                        if w >= 0.5
+                        if w >= 0.5 or path_source is PathSource.NONE
                         else path_source
                     )
                     decision = (
@@ -2770,6 +2779,12 @@ class MainPlanner:
             path_source = PathSource.HOLD_PREVIOUS
             decision = f'{decision}_path_lost_{loss_action}'
 
+        if path_source is PathSource.STOP or (
+            path_source in (PathSource.NONE, PathSource.HOLD_PREVIOUS)
+            and self.config.path_lost_stop_frames == 1
+        ):
+            self.neutralize_steering()
+            command = ControlCommand(self.steer_trim, 0.0)
         self._last_path_source = path_source
         debug = {
             'route': self.config.route_mode.value,

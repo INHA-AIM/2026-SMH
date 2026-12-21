@@ -1,7 +1,7 @@
 """Auto-driving stack for an already-running Gazebo bringup.
 
 Does **not** include ``sim_bringup`` — keep Gazebo in another terminal and
-Ctrl+C this launch to restart joystick + inference + lane preview without
+Ctrl+C this launch to restart inference + lane preview without
 killing the world.
 
 Visualization profiles (``viz``)::
@@ -79,19 +79,6 @@ def _launch_setup(context, *args, **kwargs):
 
   nodes = [
     Node(
-      package='joystick',
-      executable='joystick_node',
-      name='gamepad_publisher',
-      output='screen',
-      parameters=[
-        {
-          'calibration_mode': False,
-          'vehicle_config_file': vehicle_config_path,
-          'use_sim_time': use_sim_time,
-        },
-      ],
-    ),
-    Node(
       package='inference',
       executable='inference_node',
       name='inference_node',
@@ -106,6 +93,7 @@ def _launch_setup(context, *args, **kwargs):
           # Gazebo LIMO. profiles.sim is empty today (base = sim values), but set
           # explicitly so sim never silently inherits a real-car override.
           'planner_profile': 'sim',
+          'enable_motion': True,
           'aruco_debug_topic': '/debug/aruco',
           'planner_debug_topic': '/debug/planner',
           'aruco_debug_log': True,

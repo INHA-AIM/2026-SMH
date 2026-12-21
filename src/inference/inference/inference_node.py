@@ -72,7 +72,8 @@ class InferenceNode(Node):
         )  # left|right|'' — sim test override (IN: left=exit, right=stay)
         # 'sim' | 'real' | '' — selects the profiles.<name> block in
         # main_planner.yaml. Empty keeps the sim-tuned base values.
-        self.declare_parameter('planner_profile', '')
+        self.declare_parameter('planner_profile', 'real')
+        self.declare_parameter('enable_motion', False)
         self.declare_parameter('aruco_debug_log', True)
         self.declare_parameter('publish_hz', 10.0)
         self.declare_parameter('steer_trim', 0.0)
@@ -92,6 +93,13 @@ class InferenceNode(Node):
         planner_profile = (
             str(self.get_parameter('planner_profile').value).strip() or None
         )
+        enabled = self.get_parameter('enable_motion').value
+        if planner_profile not in ('sim', 'real'):
+            raise ValueError('planner_profile must be sim or real')
+        if enabled and (planner_profile == 'sim') != self.get_parameter('use_sim_time').value:
+            raise ValueError('motion requires a matching profile and clock')
+        if planner_profile == 'real' and forced_turn_raw:
+            raise ValueError('forced_turn is simulation-only')
         self.aruco_debug_log = bool(self.get_parameter('aruco_debug_log').value)
         publish_hz = float(self.get_parameter('publish_hz').value)
         self.steer_trim = float(self.load_steer_trim())
@@ -113,10 +121,9 @@ class InferenceNode(Node):
             route_mode=route_mode,
             profile=planner_profile,
         )
-        self.latest_frame: np.ndarray | None = None
         self.latest_command = pipeline.ControlCommand(
             steering=self.steer_trim,
-            throttle=planner_config.default_throttle,
+            throttle=0.0,
         )
         self._last_frame_time_sec: float | None = None
         self._last_aruco_log_key: tuple[bool, bool, int | None] | None = None
@@ -149,7 +156,9 @@ class InferenceNode(Node):
         self.lane_pub = self.create_publisher(LaneDetectionsMsg, lane_topic, 10)
         self.aruco_debug_pub = self.create_publisher(String, aruco_debug_topic, 10)
         self.planner_debug_pub = self.create_publisher(String, planner_debug_topic, 10)
-        self.control_pub = self.create_publisher(Control, control_topic, 10)
+        # In observation mode there is no control publisher, even on shutdown.
+        self.control_pub = self.create_publisher(Control, control_topic, 1) if enabled else None
+        self.get_logger().info(f'enable_motion={enabled}')
         self.create_timer(1.0 / publish_hz, self.publish_control)
 
         self.get_logger().info(
@@ -178,7 +187,8 @@ class InferenceNode(Node):
 
     def publish_stop(self, *, bursts: int = 5) -> None:
         """Publish neutral /control so Gazebo does not keep the last throttle."""
-        stop = pipeline.ControlCommand(steering=0.0, throttle=0.0)
+        self._last_frame_time_sec = None
+        stop = pipeline.ControlCommand(steering=self.steer_trim, throttle=0.0)
         self.latest_command = stop
         self.planner.neutralize_steering()
         for _ in range(max(1, int(bursts))):
@@ -195,28 +205,38 @@ class InferenceNode(Node):
                 pass
         super().destroy_node()
 
+    def frame_fresh(self, stamp: float | None) -> bool:
+        now = self.get_clock().now().nanoseconds * 1e-9
+        return (stamp is not None and stamp > 0 and
+                0 <= now - stamp <= self.planner.config.command_watchdog_sec)
+
     def image_callback(self, msg: CompressedImage):
-        raw = np.frombuffer(msg.data, dtype=np.uint8)
-        frame = cv2.imdecode(raw, cv2.IMREAD_COLOR)
-        if frame is None:
-            self.get_logger().warning('Failed to decode camera frame')
-            return
-
-        self.latest_frame = frame
-        self.run_pipeline(frame)
-
-    def run_pipeline(self, frame: np.ndarray) -> None:
-        """Run synchronized perception/planning and publish debug outputs."""
-        now_sec = self.get_clock().now().nanoseconds / 1_000_000_000.0
-        output = self.planner.step(frame, now_sec=now_sec)
-        self.latest_command = output.command
-        self._last_frame_time_sec = now_sec
-        # Do not wait for the lower-rate heartbeat timer: a valid corner path
-        # may exist for only one perception frame.
-        self._publish_control_command(self.latest_command)
-        self.publish_aruco_debug(output.aruco)
-        self.publish_lane_detections(output.lane)
-        self.publish_planner_debug(output)
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        try:
+            if (not self.frame_fresh(stamp) or
+                    (self._last_frame_time_sec is not None and stamp <= self._last_frame_time_sec)):
+                self.publish_stop(bursts=1)
+                return
+            raw = np.frombuffer(msg.data, dtype=np.uint8)
+            frame = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+            if frame is None:
+                raise ValueError('invalid JPEG')
+            output = self.planner.step(frame, now_sec=stamp)
+            command = output.command
+            if not (-1 <= command.steering <= 1 and 0 <= command.throttle <= 1):
+                raise ValueError('non-finite or out-of-range command')
+            if not self.frame_fresh(stamp):
+                self.publish_stop(bursts=1)
+                return
+            self._last_frame_time_sec = stamp
+            self.latest_command = command
+            self.publish_control()
+            self.publish_aruco_debug(output.aruco)
+            self.publish_lane_detections(output.lane)
+            self.publish_planner_debug(output)
+        except Exception as exc:
+            self.publish_stop(bursts=1)
+            self.get_logger().error(f'Camera processing failed, stopping: {exc}')
 
     def publish_planner_debug(self, output) -> None:
         """Publish sign/fork decisions immediately and periodic snapshots."""
@@ -309,6 +329,8 @@ class InferenceNode(Node):
 
     def _publish_control_command(self, command: pipeline.ControlCommand) -> None:
         """Publish one already validated planner command immediately."""
+        if self.control_pub is None:
+            return
         msg = Control()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = 'base_link'
@@ -318,17 +340,10 @@ class InferenceNode(Node):
 
     def publish_control(self) -> None:
         """Publish a command heartbeat and force neutral on stale camera."""
-        now_sec = self.get_clock().now().nanoseconds / 1_000_000_000.0
-        stale = (
-            self._last_frame_time_sec is None
-            or now_sec - self._last_frame_time_sec > self.planner.config.command_watchdog_sec
-        )
-        if stale:
-            self.planner.neutralize_steering()
-            command = pipeline.ControlCommand(steering=0.0, throttle=0.0)
+        if not self.frame_fresh(self._last_frame_time_sec):
+            self.publish_stop(bursts=1)
         else:
-            command = self.latest_command
-        self._publish_control_command(command)
+            self._publish_control_command(self.latest_command)
 
     def publish_lane_detections(self, lane) -> None:
         """인지 LaneDetections(dataclass)를 단일 토픽 msg로 변환·발행한다."""
@@ -418,33 +433,28 @@ class InferenceNode(Node):
         if param_trim != 0.0:
             return param_trim
 
-        if not os.path.exists(self.vehicle_config_file):
-            return 0.0
-
-        try:
-            with open(self.vehicle_config_file, 'r', encoding='utf-8') as f:
-                config = yaml.safe_load(f) or {}
-        except OSError as exc:
-            self.get_logger().warning(f'Failed to read {self.vehicle_config_file}: {exc}')
-            return 0.0
-
-        return float(config.get('STEER_TRIM', 0.0))
+        with open(self.vehicle_config_file, encoding='utf-8') as stream:
+            trim = float(yaml.safe_load(stream)['STEER_TRIM'])
+        if not -1 <= trim <= 1:
+            raise ValueError('invalid STEER_TRIM')
+        return trim
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Keep DDS alive until the final stop has been sent.
+    import signal
+    from rclpy.signals import SignalHandlerOptions
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     node = InferenceNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         node.get_logger().info('Shutting down inference_node')
     finally:
-        try:
-            node.publish_stop()
-        except Exception:  # noqa: BLE001
-            pass
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

@@ -203,6 +203,15 @@ profiles:
   sim: {}
 
   real:
+    tracker:
+      out: hybrid
+    signals:
+      require_green_to_start: true
+      green_confirm_frames: 3
+      stop_on_red: true
+      stop_on_aruco: true
+    mask_pursuit:
+      occlusion_hold_frames: 0
     pure_pursuit:
       # Measured on the real car 2026-07-12 (docs/vehicle-geometry.md).
       # The sim LIMO is 0.24 m / 30 deg; copying it costs ~20% understeer.
@@ -220,8 +229,8 @@ profiles:
       # so sim's 3-frame (0.10 s) filters cannot be reproduced exactly — these
       # are the closest usable values, not a translation.
       yellow_valid_on_frames: 1   # sim 3 (0.10 s) -> 0.45 s
-      path_lost_hold_frames: 1    # sim 2 (0.07 s) -> 0.45 s
-      path_lost_stop_frames: 2    # sim 10 (0.33 s) -> 0.91 s, NOT 4.55 s
+      path_lost_hold_frames: 0
+      path_lost_stop_frames: 1
       fork_exit_off_frames: 2     # sim 8 (0.27 s) -> 0.91 s
 
     route:
@@ -229,7 +238,7 @@ profiles:
       # will not survive; it would never latch and the car would always take
       # default_out_branch_rank. 2 frames = 0.91 s.
       sign_confirm_frames: 2
-      fork_path_hold_frames: 1
+      fork_path_hold_frames: 0
 
     roundabout:
       branch_on_frames: 1     # sim 3 -> 0.45 s
@@ -238,9 +247,7 @@ profiles:
       crossing_off_frames: 2  # sim 5 -> 0.91 s
 
     safety:
-      # The real perception period is 0.455 s. A 0.5 s watchdog leaves 10%
-      # margin, so one slow frame snaps the wheels straight and cuts throttle
-      # mid-corner. This branch is unreachable in sim (33 ms frames).
-      command_watchdog_sec: 1.5
+      # Bound source age including decode and inference. The Kit also watches DDS.
+      command_watchdog_sec: 0.65
       # Must exceed the 0.455 s period, else the steering rate limit runs at 55%.
       max_step_dt_sec: 0.6
