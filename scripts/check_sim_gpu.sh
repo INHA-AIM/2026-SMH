@@ -6,6 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
+source scripts/compose_paths.sh check-gpu
 
 SIM_CONTAINER_NAME="${SMH_SIM_CONTAINER:-2026-smh-sim}"
 

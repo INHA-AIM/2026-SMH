@@ -9,37 +9,71 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: 2026-smh-dev:latest
-    container_name: 2026-smh-dev
+    image: smh-integration:humble
+    network_mode: none
     working_dir: /workspace
     volumes:
-      - .:/workspace
+      - type: bind
+        source: "${SMH_REPO:-.}"
+        target: /workspace
+        read_only: false
+        bind:
+          create_host_path: false
       # monorepo runtime bags / reference media (host ../data)
-      - ../data:/host_data:ro
+      - type: bind
+        source: "${SMH_DATA:-../data}"
+        target: /host_data
+        read_only: true
+        bind:
+          create_host_path: false
     stdin_open: true
     tty: true
     environment:
-      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-71}
 
   sim:
-    image: 2026-smh-dev:latest
+    image: smh-integration:humble
     # 고정 이름은 dev_container.sh sim-up (--name 2026-smh-sim) 에서 지정
     working_dir: /workspace
-    network_mode: host
-    ipc: host
+    network_mode: none
     # WSLg vGPU — https://github.com/microsoft/wslg/blob/main/samples/container/Containers.md
     devices:
       - /dev/dxg
     volumes:
-      - .:/workspace
-      - ../data:/host_data:ro
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - /mnt/wslg:/mnt/wslg
-      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - type: bind
+        source: "${SMH_REPO:-.}"
+        target: /workspace
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${SMH_DATA:-../data}"
+        target: /host_data
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "/tmp/.X11-unix"
+        target: /tmp/.X11-unix
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "/mnt/wslg"
+        target: /mnt/wslg
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "/usr/lib/wsl"
+        target: /usr/lib/wsl
+        read_only: true
+        bind:
+          create_host_path: false
     stdin_open: true
     tty: true
     environment:
-      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-71}
       DISPLAY: ${DISPLAY:-:0}
       QT_X11_NO_MITSHM: "1"
       WAYLAND_DISPLAY: ${WAYLAND_DISPLAY:-wayland-0}

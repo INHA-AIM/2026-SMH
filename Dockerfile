@@ -19,3 +19,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 WORKDIR /workspace
 RUN echo 'source /opt/ros/humble/setup.bash' >> /etc/bash.bashrc
 CMD ["/bin/bash"]
+
+# Match the D3-G sign detector. OpenCV comes from Jammy (cv_bridge ABI).
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -e; for i in 1 2 3 4 5 6 7 8; do python3 -m pip install --disable-pip-version-check --only-binary=:all: \
+      numpy==1.26.4 onnxruntime==1.23.2 && break; test "$i" -lt 8; done; \
+    python3 -c 'import cv2, numpy, onnxruntime; print(cv2.__version__, numpy.__version__, onnxruntime.__version__)'
+RUN install -d -m 1777 /tmp/.X11-unix

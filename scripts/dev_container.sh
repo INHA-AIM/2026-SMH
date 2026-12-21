@@ -10,6 +10,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
+case "${1:-}" in
+  build|install-gazebo) exec ./run.sh build ;;
+esac
+source scripts/compose_paths.sh
 
 SIM_CONTAINER_NAME="${SMH_SIM_CONTAINER:-2026-smh-sim}"
 
@@ -66,28 +70,8 @@ setup_compose
 
 READONLY_BUILD_SIM='
 set -eo pipefail
-source /workspace/scripts/sim_gpu_env.sh 2>/dev/null || true
 ./scripts/init_workspace.sh
-if [ -f build/limo_car/CMakeCache.txt ] && grep -q external/limo_ros2 build/limo_car/CMakeCache.txt 2>/dev/null; then
-  echo "[SEA-Me] Cleaning stale limo_car build cache (vendor path migration)..."
-  rm -rf build/limo_car install/limo_car
-fi
-if [ -d build/dracer_sim/launch/__pycache__ ] || find build/dracer_sim -path "*/__pycache__" -print -quit 2>/dev/null | grep -q .; then
-  echo "[SEA-Me] Cleaning stale dracer_sim build cache (__pycache__)..."
-  rm -rf build/dracer_sim install/dracer_sim
-fi
-if ! python3 -c "import flask" 2>/dev/null; then
-  apt-get update -qq && apt-get install -y -qq python3-flask
-fi
-set +u
-source /opt/ros/humble/setup.bash
-set -u
-python3 scripts/prepare_mission_signs.py
-python3 scripts/prepare_bev_calib_mat.py
-colcon build --symlink-install --packages-up-to dracer_sim limo_car inference monitor joystick topst_utils opencv
-set +u
-source install/setup.bash
-set -u
+bash scripts/runtime.sh pc build
 '
 
 SIM_EXEC_PREAMBLE='
@@ -183,47 +167,7 @@ ensure_gazebo() {
   if "${COMPOSE[@]}" run --rm dev bash -lc 'command -v gzserver >/dev/null 2>&1 || command -v gazebo >/dev/null 2>&1'; then
     return 0
   fi
-  echo "[SEA-Me] Gazebo가 이미지에 없습니다. 자동 설치를 시작합니다 (~5-10분, 1회)..."
-  install_gazebo_in_image
-}
-
-install_gazebo_in_image() {
-  if docker ps -a --format '{{.Names}}' | grep -qx 'smh-gazebo-install'; then
-    if docker exec smh-gazebo-install bash -lc 'command -v gzserver >/dev/null 2>&1 || command -v gazebo >/dev/null 2>&1'; then
-      echo "[SEA-Me] 이전 Gazebo 설치 컨테이너에서 설치가 완료된 것을 확인했습니다. 이미지에 반영합니다..."
-      docker commit smh-gazebo-install 2026-smh-dev:latest
-      docker rm -f smh-gazebo-install
-      echo "[SEA-Me] Gazebo 설치 완료 → 2026-smh-dev:latest"
-      return 0
-    fi
-    echo "[SEA-Me] 이전 smh-gazebo-install 컨테이너가 남아 있어 제거 후 재시도합니다..."
-    docker rm -f smh-gazebo-install
-  fi
-
-  echo "[SEA-Me] Gazebo apt 설치 시작 (~230MB, 5-10분). 네트워크 오류 시 자동 재시도..."
-  "${COMPOSE[@]}" run -d --name smh-gazebo-install dev sleep 7200 >/dev/null
-  docker exec smh-gazebo-install bash -lc '
-    set -e
-    success=0
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-      echo "=== gazebo apt attempt ${attempt}/10 ==="
-      apt-get update -qq
-      if apt-get install -y --no-install-recommends --fix-missing \
-          ros-humble-gazebo-ros-pkgs ros-humble-robot-state-publisher gazebo \
-          libgl1-mesa-dri libgl1-mesa-glx mesa-utils; then
-        success=1
-        break
-      fi
-      echo "Hash mismatch or network error — retry in 30s..."
-      sleep 30
-    done
-    test "${success}" -eq 1
-    command -v gzserver >/dev/null || command -v gazebo >/dev/null
-    gzserver --version 2>/dev/null | head -1 || gazebo --version 2>/dev/null | head -1
-  '
-  docker commit smh-gazebo-install 2026-smh-dev:latest
-  docker rm -f smh-gazebo-install
-  echo "[SEA-Me] Gazebo 설치 완료 → 2026-smh-dev:latest"
+  ./run.sh build
 }
 
 run_in_sim_or_dev() {
@@ -283,14 +227,6 @@ EOF
 cmd="${1:-help}"
 
 case "${cmd}" in
-  build)
-    DOCKER_BUILDKIT=0 "${COMPOSE[@]}" build
-    if ! docker compose run --rm dev bash -lc 'command -v gzserver >/dev/null 2>&1 || command -v gazebo >/dev/null 2>&1' 2>/dev/null; then
-      echo ""
-      echo "[SEA-Me] 베이스 이미지 빌드 완료. Gazebo가 없으면:"
-      echo "  ./scripts/dev_container.sh install-gazebo"
-    fi
-    ;;
   sim-up)
     sim_up
     ;;
@@ -315,9 +251,6 @@ case "${cmd}" in
     ;;
   build-sim)
     run_build_sim
-    ;;
-  install-gazebo)
-    install_gazebo_in_image
     ;;
   check)
     run_in_sim_or_dev '
