@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import sqlite3
@@ -21,25 +22,26 @@ from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import CompressedImage
 
 from inference.pipeline import MainPlanner, load_planner_config
+from inference.modules.direction_sign import detector
+from bag_paths import ROUTES, resolve_bag
 
 CAMERA = '/camera/image/compressed'
 ROOT = Path(__file__).resolve().parents[1]
-BAGS = Path('/host_data/bags')
-ROUTES = {
-    'bag_20260711_144948': 'out', 'bag_20260711_150234': 'in',
-    'bag_20260715_211840': 'out', 'bag_20260715_212049': 'in',
-    'bag_20260715_230145': 'out', 'bag_20260715_230316': 'in',
-}
+BAGS = Path(os.environ.get('SMH_DATA', ROOT.parent / 'data')) / 'bags'
 
 
-def resolve_bag(name, root=BAGS):
-    if Path(name).is_dir():
-        return Path(name).resolve()
-    with (root / 'sessions.csv').open(encoding='utf-8-sig') as stream:
-        for row in csv.DictReader(stream):
-            if name and name in (row['course'], row['folder']):
-                return (root / row['folder']).resolve(strict=True)
-    raise ValueError(f'Unknown session {name!r} in {root}')
+def environment():
+    files = [ROOT/'config'/filename for filename in
+             ('main_planner.yaml', 'lane_vision.yaml', 'vehicle_config.yaml')]
+    if detector.ort is not None:
+        try:
+            files.append(detector._model_path())
+        except FileNotFoundError:
+            pass
+    return dict(opencv=cv2.__version__, numpy=np.__version__,
+                onnxruntime=getattr(detector.ort, '__version__', None),
+                onnx_session=detector._session is not None,
+                sha256={file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in files})
 
 
 def records(bag):
@@ -131,11 +133,12 @@ def evaluate(bag, planner, dest, stride=1, limit=None):
     if not rows:
         raise ValueError(f'No {CAMERA} messages in {bag}')
     summary = dict(session=bag.name, stride=stride, controls=controls,
-                   require_green=planner.config.require_green_to_start, trim=planner.steer_trim,
+                   require_green=planner.config.require_green_to_start, trim=planner.steer_trim, environment=environment(),
                    route=planner.config.route_mode.value, tracker=planner.config.normal_tracker,
                    **summarize(rows, planner.steer_trim))
     (dest/'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-    print(dest, json.dumps(summary), flush=True)
+    print(os.path.relpath(dest, ROOT), json.dumps({k: v for k, v in summary.items()
+                                             if k != 'environment'}), flush=True)
 
 
 def main():
@@ -151,7 +154,7 @@ def main():
     if args.stride < 1 or (args.limit is not None and args.limit < 1):
         parser.error('stride and limit must be positive')
     os.environ['SMH_VISION_PROFILE'] = 'real_car'
-    bag = resolve_bag(args.session)
+    bag = resolve_bag(args.session, BAGS)
     route = args.route or ROUTES.get(bag.name)
     cfg = load_planner_config(ROOT/'config/main_planner.yaml', route_mode=route, profile='real')
     if args.tracking_only:

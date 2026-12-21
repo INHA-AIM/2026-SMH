@@ -47,6 +47,26 @@ if [[ $cmd == build ]]; then
 else
   require_file "$repo/install/setup.bash"
 fi
+if [[ $cmd == replay ]]; then
+  [[ $# -ge 1 && -n $1 ]] || fail '세션 이름 또는 bag 디렉터리가 필요합니다.'
+  require_file "$repo/tools/bag_paths.py"
+  require_file "$repo/tools/replay.py"
+  session=$1
+  shift
+  if [[ $session = /* || $session = */* || -d "$invocation/$session" ]]; then
+    [[ $session = /* ]] || session="$invocation/$session"
+    bag=$(require_dir "$session")
+  else
+    data=$(require_dir "${SMH_DATA:-$repo/../data}")
+    require_file "$data/bags/sessions.csv"
+    folder=$(python3 tools/bag_paths.py "$session" "$data/bags")
+    bag=$(require_dir "$folder")
+    [[ $bag == "$data"/bags/* ]] || fail "잘못된 bag 경로 $bag"
+  fi
+  require_file "$bag/metadata.yaml"
+  for db in "$bag"/*.db3; do require_file "$db"; done
+  if $board; then set -- "$bag" "$@"; fi
+fi
 if $board; then
   [[ $cmd != sim ]] || fail 'sim은 PC 전용입니다.'
   exec bash scripts/runtime.sh board "$cmd" "$@"
@@ -58,34 +78,8 @@ options=(--rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/tmp
          -e ROS_DOMAIN_ID=71 -e ROS_LOCALHOST_ONLY=1 -e OPENBLAS_NUM_THREADS=1
          --mount "type=bind,src=$repo,dst=/workspace" -w /workspace)
 if [[ $cmd == replay ]]; then
-  [[ $# -ge 1 ]] || fail '세션 이름 또는 bag 디렉터리가 필요합니다.'
-  session=$1
-  shift
-  if [[ $session = /* || $session = */* || -d "$invocation/$session" ]]; then
-    [[ $session = /* ]] || session="$invocation/$session"
-    bag=$(require_dir "$session")
-    session=/input_bag
-    options+=(--mount "type=bind,src=$bag,dst=/input_bag,readonly")
-  else
-    data=$(require_dir "${SMH_DATA:-$repo/../data}")
-    require_file "$data/bags/sessions.csv"
-    folder=$(python3 - "$data/bags/sessions.csv" "$session" <<'PY'
-import csv,sys
-with open(sys.argv[1], encoding='utf-8-sig') as f:
-    for row in csv.DictReader(f):
-        if sys.argv[2] and sys.argv[2] in (row['folder'],row['course']):
-            print(row['folder'])
-            break
-    else:
-        sys.exit('Unknown bag session: '+sys.argv[2])
-PY
-)
-    bag=$(require_dir "$data/bags/$folder")
-    [[ $bag == "$data"/bags/* ]] || fail "잘못된 bag 경로 $bag"
-    options+=(--mount "type=bind,src=$data,dst=/host_data,readonly")
-  fi
-  require_file "$bag/metadata.yaml"
-  for db in "$bag"/*.db3; do require_file "$db"; done
+  session="/input_bag/${bag##*/}"
+  options+=(--mount "type=bind,src=$bag,dst=$session,readonly")
   set -- "$session" "$@"
 elif [[ $cmd == sim ]]; then
   options+=(--user nobody -e PYTHONDONTWRITEBYTECODE=1 -e ALSOFT_DRIVERS=null -e GAZEBO_MODEL_DATABASE_URI= -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
