@@ -2395,13 +2395,34 @@ class MainPlanner:
         # Capture uses previous-frame latch (stretch lasts ≫1 frame).
         traffic = traffic_sign.detect(frame, isolated_led=self.config.isolated_led)
         aruco = aruco_detection.detect(frame, now=now_sec, debouncer=self._aruco_stop)
-        self._note_out_sign_sighting(traffic.turn, now_sec)
-        self._update_desired_turn(traffic.turn)
-        enable_fork = self._fork_perception_allowed(
-            now_sec=now_sec,
-            observed_sign=traffic.turn,
-            out_capture=bool(self._out_capture_latched),
-        )
+        red_stop = self.config.stop_on_red and traffic.signal is TrafficSignal.RED
+        marker_stop = self.config.stop_on_aruco and aruco.should_stop
+        if self.config.require_green_to_start and red_stop:
+            self._set_state(DrivingState.WAIT_GREEN, now_sec)
+        if self.state is DrivingState.WAIT_GREEN:
+            green = traffic.signal is TrafficSignal.GREEN and not marker_stop
+            self._green_frames = self._green_frames + 1 if green else 0
+            if self._green_frames >= self.config.green_confirm_frames:
+                self._green_frames = 0
+                self._set_state(DrivingState.NORMAL, now_sec)
+
+        frozen = red_stop or marker_stop or self.state is DrivingState.WAIT_GREEN
+        enable_fork = False
+        if not frozen:
+            if (self.config.route_mode is RouteMode.OUT and self.state is DrivingState.NORMAL
+                    and self._forced_turn is TurnSign.UNKNOWN and self._last_out_sign_sec is not None
+                    and now_sec - self._last_out_sign_sec > self.config.out_fork_sign_hold_sec):
+                self.desired_turn = self._sign_candidate = TurnSign.UNKNOWN
+                self._sign_candidate_frames = 0
+                self._last_out_sign_sec = None
+            self._update_desired_turn(traffic.turn)
+            enable_fork = self._fork_perception_allowed(
+                now_sec=now_sec,
+                observed_sign=traffic.turn,
+                out_capture=bool(self._out_capture_latched),
+            )
+        else:
+            self._last_fork_arm_reason = 'stop'
         self._fork_perception_enabled = enable_fork
         lane = lane_detection.detect(
             frame,
@@ -2409,37 +2430,32 @@ class MainPlanner:
             prefer_yellow=prefer_yellow,
             enable_fork=enable_fork,
         )
-        # Refresh capture latch from this frame for next arm decision.
-        # Hold while capture stays true; drop when stretch ends (unless mid FORK).
-        if bool(getattr(lane, 'out_fork_capture', False)):
-            self._out_capture_latched = True
-        elif self.state is not DrivingState.FORK_TURN:
-            self._out_capture_latched = False
-
-        branch_event = self.branch_counter.update(bool(lane.fork_active))
-        crossing_event = self.crossing_counter.update(bool(lane.yellow_crossing_line))
-        moment_rising = self.moment_counter.update(
-            bool(getattr(lane, 'in_circle_fork_moment', False))
-        )
-        self._apply_in_moment_pass(moment_rising)
+        # A stationary car must not consume a junction or lock an unconfirmed sign.
+        branch_event = crossing_event = moment_rising = False
+        if not frozen:
+            if bool(getattr(lane, 'out_fork_capture', False)):
+                self._out_capture_latched = True
+            elif self.state is not DrivingState.FORK_TURN:
+                self._out_capture_latched = False
+            sign_required = self.config.route_mode is RouteMode.OUT and self.config.out_fork_require_sign
+            confirmed = not sign_required or self.desired_turn is not TurnSign.UNKNOWN
+            branch_event = self.branch_counter.update(bool(confirmed and lane.fork_active))
+            crossing_event = self.crossing_counter.update(bool(lane.yellow_crossing_line))
+            moment_rising = self.moment_counter.update(
+                bool(getattr(lane, 'in_circle_fork_moment', False))
+            )
+            self._apply_in_moment_pass(moment_rising)
         elapsed = (
             0.0
             if self._roundabout_started_at is None
             else max(0.0, now_sec - self._roundabout_started_at)
         )
 
-        if self.config.require_green_to_start and self.config.stop_on_red and traffic.signal is TrafficSignal.RED:
-            self._set_state(DrivingState.WAIT_GREEN, now_sec)
-        if self.state is DrivingState.WAIT_GREEN:
-            self._green_frames = self._green_frames + 1 if traffic.signal is TrafficSignal.GREEN else 0
-            if self._green_frames >= self.config.green_confirm_frames:
-                self._green_frames = 0
-                self._set_state(DrivingState.NORMAL, now_sec)
-
         color_path, path_source, path_confidence = self._color_path(lane)
 
         if (
-            self.config.route_mode is RouteMode.IN
+            not frozen
+            and self.config.route_mode is RouteMode.IN
             and self.state is DrivingState.NORMAL
             and self.config.roundabout_entry_on_yellow
             and (
@@ -2464,7 +2480,7 @@ class MainPlanner:
                 self._lock_fork_selection()
             self._set_state(DrivingState.FORK_TURN, now_sec)
 
-        if self.state is DrivingState.ROUNDABOUT_CIRCLE:
+        if not frozen and self.state is DrivingState.ROUNDABOUT_CIRCLE:
             enough_time = elapsed >= self.config.min_lap_time_sec
             if self.config.in_exit_use_moment:
                 # Moment pass policy: need completed keep-pass then exit pass.
@@ -2483,7 +2499,7 @@ class MainPlanner:
             ):
                 self._set_state(DrivingState.ROUNDABOUT_EXIT_READY, now_sec)
 
-        if self.state is DrivingState.ROUNDABOUT_EXIT_READY:
+        if not frozen and self.state is DrivingState.ROUNDABOUT_EXIT_READY:
             if self._fork_selected_rank is None:
                 if self._forced_turn is not TurnSign.UNKNOWN:
                     self.apply_forced_turn(self._forced_turn)
@@ -2845,6 +2861,7 @@ class MainPlanner:
             'in_fork_pass_count': int(self._in_fork_pass_count),
             'moment_rising': bool(moment_rising),
             'branch_count': len(lane.branches),
+            'mission_freeze': frozen,
             'branch_event': branch_event,
             'branch_events': self.branch_counter.events,
             'moment_events': self.moment_counter.events,

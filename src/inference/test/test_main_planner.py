@@ -1425,3 +1425,116 @@ def test_load_planner_config_has_track_and_stanley():
     assert cfg.circle_tracker == 'pp'
     assert cfg.roundabout_lookahead_m == 0.45
     assert cfg.steering_rate_limit_per_sec == 8.0
+
+
+# D3-G field regressions, adapted to the shared lane detector.
+def test_aruco_stop_freezes_in_moment_pass_count():
+    """ArUco throttle-stop must not advance IN moment keep/exit counters."""
+    path = np.array(
+        [[0.2, 0.0], [0.4, 0.0], [0.6, 0.0], [0.8, 0.0], [1.0, 0.0]],
+        dtype=np.float32,
+    )
+    branch0 = SimpleNamespace(points=path, confidence=0.9, lateral_rank=0)
+    branch1 = SimpleNamespace(points=path, confidence=0.9, lateral_rank=1)
+    lane = SimpleNamespace(
+        white_centerline=path,
+        yellow_centerline=path,
+        white_confidence=0.9,
+        yellow_confidence=0.9,
+        white_visible=True,
+        yellow_visible=True,
+        fork_active=True,
+        yellow_crossing_line=False,
+        out_fork_capture=False,
+        in_circle_fork_moment=True,
+        branches=(branch0, branch1),
+    )
+    planner = MainPlanner(
+        PlannerConfig(
+            route_mode=RouteMode.IN,
+            prefer_yellow=True,
+            yellow_valid_on_frames=1,
+            min_points=5,
+            min_lap_time_sec=1.0,
+            in_exit_use_moment=True,
+            in_keep_passes=1,
+            stop_on_aruco=True,
+            branch_on_frames=1,
+            branch_off_frames=1,
+            require_green_to_start=False,
+        )
+    )
+    planner.state = DrivingState.ROUNDABOUT_CIRCLE
+    planner._roundabout_started_at = 0.0
+    frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    aruco = ArucoResult(detected=True, should_stop=True, marker_id=3)
+    with patch(
+        'inference.pipeline.lane_detection.detect', return_value=lane,
+    ), patch(
+        'inference.pipeline.traffic_sign.detect', return_value=TrafficResult()
+    ), patch(
+        'inference.pipeline.aruco_detection.detect', return_value=aruco
+    ):
+        out = planner.step(frame, now_sec=0.5)
+    assert out.decision == 'aruco_stop'
+    assert out.debug['mission_freeze'] is True
+    assert planner._in_fork_pass_count == 0
+    assert planner.state is DrivingState.ROUNDABOUT_CIRCLE
+
+
+def test_out_fork_waits_for_confirmed_sign_before_lock():
+    """Fork rising with unconfirmed sign must not lock default_unknown rank."""
+    path = np.array(
+        [[0.2, 0.0], [0.4, 0.0], [0.6, 0.0], [0.8, 0.0], [1.0, 0.0]],
+        dtype=np.float32,
+    )
+    lane = SimpleNamespace(
+        white_centerline=path,
+        yellow_centerline=np.empty((0, 2), dtype=np.float32),
+        white_confidence=0.9,
+        yellow_confidence=0.0,
+        white_visible=True,
+        yellow_visible=False,
+        fork_active=True,
+        yellow_crossing_line=False,
+        out_fork_capture=True,
+        in_circle_fork_moment=False,
+        branches=(
+            SimpleNamespace(points=path, confidence=0.9, lateral_rank=0),
+            SimpleNamespace(points=path, confidence=0.9, lateral_rank=1),
+        ),
+    )
+    planner = MainPlanner(
+        PlannerConfig(
+            route_mode=RouteMode.OUT,
+            out_fork_require_sign=True,
+            out_fork_require_capture=True,
+            out_fork_sign_hold_sec=3.0,
+            sign_confirm_frames=3,
+            branch_on_frames=1,
+            branch_off_frames=1,
+            min_points=5,
+            default_out_branch_rank=0,
+            require_green_to_start=False,
+        )
+    )
+    planner._out_capture_latched = True
+    frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    with patch(
+        'inference.pipeline.lane_detection.detect', return_value=lane,
+    ), patch(
+        'inference.pipeline.traffic_sign.detect',
+        return_value=TrafficResult(turn=TurnSign.RIGHT),
+    ), patch(
+        'inference.pipeline.aruco_detection.detect', return_value=ArucoResult()
+    ):
+        # First sighting: candidate only — stay NORMAL.
+        first = planner.step(frame, now_sec=0.0)
+        assert first.state is DrivingState.NORMAL
+        assert planner.desired_turn is TurnSign.UNKNOWN
+        # Confirm over remaining frames.
+        planner.step(frame, now_sec=0.1)
+        locked = planner.step(frame, now_sec=0.2)
+    assert locked.state is DrivingState.FORK_TURN
+    assert locked.debug['selected_branch_rank'] == 1
+    assert locked.debug['fork_locked_turn'] == 'right'
