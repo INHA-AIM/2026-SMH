@@ -31,6 +31,10 @@ case "$cmd" in
   sim)
     if [[ ${1:-} == --headless ]]; then
       shift
+      if [[ ${1:-} == --verify ]]; then
+        shift
+        exec xvfb-run -a python3 tools/sim_probe.py "$@"
+      fi
       exec xvfb-run -a -s "-screen 0 1024x768x24" ros2 launch dracer_sim sim_auto_driving.launch.py \
         headless:=true view:=none viz:=off use_lane_view:=false "$@"
     fi

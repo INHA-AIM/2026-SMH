@@ -3,7 +3,7 @@ set -eo pipefail
 usage() {
   cat <<'HELP'
 ./run.sh build                         PC Docker 또는 D3-G 네이티브 빌드
-./run.sh sim [--headless] [route_mode:=out] [spawn_pose:=start]
+./run.sh sim [--headless [--verify]] [route_mode:=out] [spawn_pose:=start]
 ./run.sh replay out_cam [--stride 3] [--limit 100] [--route out]
 ./run.sh replay ../data/bags/bag_auto_20260716_004154 [--tracking-only]
 ./run.sh real [--enable-motion] [--route in|out]   D3-G 전용, 기본 관찰
