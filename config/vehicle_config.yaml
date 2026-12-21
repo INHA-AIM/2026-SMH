@@ -14,6 +14,8 @@ ROI_LEFT: 0
 # Day0 board: set this so a straight corridor holds with near-zero planner steer.
 # Re-check after mounting / tire wear; do not compensate with mask_steer_k.
 STEER_TRIM: 0.10000000000000003
+# D3-G field wiring. Reflect around neutral once, only in the Kit actuator.
+STEER_INVERT: true
 
 # Web server configuration
 # 0.0.0.0 binds every interface, so the monitor still comes up when the

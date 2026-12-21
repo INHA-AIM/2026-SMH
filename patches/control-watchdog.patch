@@ -1,0 +1,132 @@
+diff --git a/src/control/control/control_node.py b/src/control/control/control_node.py
+index 69c972d..93d85c1 100644
+--- a/src/control/control/control_node.py
++++ b/src/control/control/control_node.py
+@@ -1,4 +1,6 @@
++import math
+ import os
++import time
+ from pathlib import Path
+ 
+ import rclpy
+@@ -32,6 +34,11 @@ class ControlNode(Node):
+         self.declare_parameter('joystick_topic', 'joystick')
+         self.declare_parameter('control_topic', '/control')
+         self.declare_parameter('command_hz', 10.0)
++        self.declare_parameter('enable_motion', False)
++        self.enable_motion = self.get_parameter('enable_motion').value
++        self.last_command = None
++        self.motion_start = None
++        self.last_stamp_ns = 0
+ 
+         i2c_bus = int(self.get_parameter('i2c_bus').value)
+         pca9685_addr = int(self.get_parameter('pca9685_addr').value)
+@@ -49,6 +56,13 @@ class ControlNode(Node):
+ 
+         self.command_hz = command_hz
+         self.steer_trim = self.load_steer_trim()
++        if not math.isfinite(self.steer_trim) or abs(self.steer_trim) > 1:
++            raise ValueError('Invalid STEER_TRIM')
++        with open(self.vehicle_config_file, encoding='utf-8') as stream:
++            self.invert = yaml.safe_load(stream).get('STEER_INVERT', False)
++        if not isinstance(self.invert, bool):
++            raise ValueError('Invalid STEER_INVERT')
++        self.control_topic = control_topic
+ 
+         self.d3_racer = D3Racer(
+             i2c_bus=i2c_bus,
+@@ -86,22 +100,41 @@ class ControlNode(Node):
+             Control,
+             control_topic,
+             self.control_callback,
+-            10,
++            1,
+         )
+ 
+         # Command output loop
+         self.timer = self.create_timer(1.0 / self.command_hz, self.timer_callback)
+ 
+     def timer_callback(self):
+-        if self.e_stop_active:
+-            self.apply_actuation(self.steering, 0.0)
++        now = time.monotonic()
++        if self.use_joystick_control:
++            if self.e_stop_active or self.last_command is None or now - self.last_command > 0.3:
++                self.apply_actuation(self.steer_trim, 0.0)
++            else:
++                self.apply_actuation(self.steering, self.throttle)
+             return
+ 
+-        self.apply_actuation(self.steering, self.throttle)
++        # Independent process watchdog, including blocked inference and lost DDS.
++        expired = self.motion_start is not None and now - self.motion_start >= 3.0
++        stale = self.last_command is None or now - self.last_command > 0.3
++        if (not self.enable_motion or self.e_stop_active or expired or stale
++                or self.count_publishers(self.control_topic) != 1):
++            self.last_command = None
++            self.apply_actuation(self.steer_trim, 0.0)
++            return
++        if self.throttle > 0 and self.motion_start is None:
++            self.motion_start = now
++        # Autonomous stand test only. A new launch is required after the time limit.
++        self.apply_actuation(self.steering, min(self.throttle, 0.12))
+ 
+     def apply_actuation(self, steering, throttle):
+-        self.d3_racer.set_steering_percent(float(steering))
+-        self.d3_racer.set_throttle_percent(float(throttle))
++        if throttle == 0:
++            self.d3_racer.set_throttle_percent(0.0)
++            self.d3_racer.set_steering_percent(float(steering))
++        else:
++            self.d3_racer.set_steering_percent(float(steering))
++            self.d3_racer.set_throttle_percent(float(throttle))
+ 
+     def joystick_callback(self, msg: Joystick):
+         if bool(msg.e_stop_en):
+@@ -111,6 +144,7 @@ class ControlNode(Node):
+         if self.e_stop_active or not self.use_joystick_control:
+             return
+ 
++        self.last_command = time.monotonic()
+         self.steering = float(msg.control_msg.steering)
+         self.throttle = float(msg.control_msg.throttle)
+ 
+@@ -118,8 +152,22 @@ class ControlNode(Node):
+         if self.e_stop_active or self.use_joystick_control:
+             return
+ 
+-        self.steering = float(msg.steering)
++        stamp_ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
++        age_ns = self.get_clock().now().nanoseconds - stamp_ns
++        if (not self.enable_motion or not 0 <= age_ns <= 300_000_000
++                or stamp_ns <= self.last_stamp_ns or not -1 <= msg.steering <= 1
++                or not 0 <= msg.throttle <= 1):
++            self.last_command = None
++            self.apply_actuation(self.steer_trim, 0.0)
++            return
++        self.last_stamp_ns = stamp_ns
++        self.last_command = time.monotonic()
++        # The planner already added trim. Reflect around neutral exactly once.
++        value = 2 * self.steer_trim - msg.steering if self.invert else msg.steering
++        self.steering = max(-1.0, min(1.0, value)) if msg.throttle else self.steer_trim
+         self.throttle = float(msg.throttle)
++        if not self.throttle:
++            self.apply_actuation(self.steer_trim, 0.0)
+ 
+     def engage_e_stop(self):
+         if self.e_stop_active:
+@@ -127,7 +175,7 @@ class ControlNode(Node):
+ 
+         self.e_stop_active = True
+         self.throttle = 0.0
+-        self.apply_actuation(self.steering, 0.0)
++        self.apply_actuation(self.steer_trim, 0.0)
+         self.get_logger().warning('E-STOP engaged. Ignoring incoming throttle commands.')
+ 
+     def load_steer_trim(self):
+@@ -162,4 +210,4 @@ def main(args=None):
+         node.get_logger().info('KeyboardInterrupt. Shutting down.')
+     finally:
+         node.destroy_node()
+-        rclpy.shutdown()
++        rclpy.try_shutdown()
