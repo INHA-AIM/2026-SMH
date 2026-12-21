@@ -208,6 +208,7 @@ profiles:
     signals:
       require_green_to_start: true
       green_confirm_frames: 3
+      isolated_led: true
       stop_on_red: true
       stop_on_aruco: true
     mask_pursuit:

@@ -209,3 +209,48 @@ def detect_signal(frame: np.ndarray) -> TrafficSignal:
     yield UNKNOWN.
     """
     return inspect_signal(frame).signal
+
+
+def detect_led(frame: np.ndarray) -> TrafficSignal:
+    """D-Racer 320x180 camera. Prefer an isolated red lamp over green.
+
+    The board clips contain a broad red carpet, reflections and green clothing.
+    An illuminated lens can have a white centre and a narrow coloured rim.
+    Measure peak brightness inside its box, contrast and colour around it.
+    """
+    if frame is None or not frame.size:
+        return TrafficSignal.UNKNOWN
+    if frame.shape[:2] != (180, 320):
+        frame = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(frame[:90], cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, (0, 110, 75), (12, 255, 255))
+    red |= cv2.inRange(hsv, (166, 110, 75), (180, 255, 255))
+    if _isolated_lamp(red, hsv[:, :, 2]):
+        return TrafficSignal.RED
+    green = cv2.inRange(hsv, (40, 110, 75), (90, 255, 255))
+    if _isolated_lamp(green, hsv[:, :, 2]):
+        return TrafficSignal.GREEN
+    return TrafficSignal.UNKNOWN
+
+
+def _isolated_lamp(mask: np.ndarray, brightness: np.ndarray) -> bool:
+    joined = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if not 10 <= area <= 350:
+            continue
+        x, y, w, h = cv2.boundingRect(contour)
+        if max(w, h) > 2 * min(w, h):
+            continue
+        circularity = 4 * np.pi * area / cv2.arcLength(contour, True) ** 2
+        if circularity < 0.46 or brightness[y:y+h, x:x+w].max() < 235:
+            continue
+        neighbourhood = np.s_[max(0, y-h):y+2*h, max(0, x-w):x+2*w]
+        if np.median(brightness[neighbourhood]) > 90:
+            continue
+        region = mask[neighbourhood]
+        surround = cv2.countNonZero(region) - cv2.countNonZero(mask[y:y+h, x:x+w])
+        if surround <= 0.12 * (region.size - h*w):
+            return True
+    return False

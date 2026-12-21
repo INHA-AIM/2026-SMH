@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from inference.modules.trafficsign import detect_signal
+from inference.modules.trafficsign.color_detector import detect_led, detect_signal
 from inference.types import TrafficResult, TurnSign
 
 _direction_detector_available = True
@@ -25,7 +25,7 @@ def _detect_turn_safely(frame: np.ndarray) -> TurnSign:
         return TurnSign.UNKNOWN
 
 
-def detect(frame: np.ndarray) -> TrafficResult:
+def detect(frame: np.ndarray, *, isolated_led: bool = False) -> TrafficResult:
     """
     Detect traffic light color and fork turn sign.
 
@@ -33,6 +33,6 @@ def detect(frame: np.ndarray) -> TrafficResult:
     Direction detection is optional; unavailable weights/runtime return UNKNOWN.
     """
     return TrafficResult(
-        signal=detect_signal(frame),
+        signal=detect_led(frame) if isolated_led else detect_signal(frame),
         turn=_detect_turn_safely(frame),
     )

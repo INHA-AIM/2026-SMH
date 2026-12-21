@@ -147,6 +147,7 @@ class PlannerConfig:
     circle_tracker: str = 'pp'
     require_green_to_start: bool = False
     green_confirm_frames: int = 1
+    isolated_led: bool = False
     stop_on_red: bool = False
     # When false: still detect ArUco for debug, but keep lane follow (no hard stop).
     stop_on_aruco: bool = True
@@ -385,6 +386,7 @@ def load_planner_config(
         ),
         circle_tracker=str(rb.get('circle_tracker', 'pp') or 'pp').strip().lower(),
         require_green_to_start=bool(signals.get('require_green_to_start', False)),
+        isolated_led=bool(signals.get('isolated_led', False)),
         green_confirm_frames=max(1, int(signals.get('green_confirm_frames', 1))),
         stop_on_red=bool(signals.get('stop_on_red', False)),
         stop_on_aruco=bool(signals.get('stop_on_aruco', True)),
@@ -2391,7 +2393,7 @@ class MainPlanner:
         )
         # Sign first so OUT can gate fork perception before detect().
         # Capture uses previous-frame latch (stretch lasts ≫1 frame).
-        traffic = traffic_sign.detect(frame)
+        traffic = traffic_sign.detect(frame, isolated_led=self.config.isolated_led)
         aruco = aruco_detection.detect(frame, now=now_sec, debouncer=self._aruco_stop)
         self._note_out_sign_sighting(traffic.turn, now_sec)
         self._update_desired_turn(traffic.turn)

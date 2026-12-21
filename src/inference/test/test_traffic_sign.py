@@ -57,3 +57,17 @@ def test_facade_wraps_signal():
     frame = _light_frame((0, 0, 255))
     result = traffic_sign.detect(frame)
     assert result.signal == TrafficSignal.RED
+
+
+def test_board_lamp_position_brightness_area_and_red_priority():
+    from inference.modules.trafficsign.color_detector import detect_led
+    frame = np.zeros((180, 320, 3), np.uint8)
+    cv2.rectangle(frame, (60, 60), (240, 179), (0, 0, 255), -1)  # carpet
+    cv2.circle(frame, (20, 140), 6, (0, 255, 0), -1)  # reflection
+    cv2.circle(frame, (220, 30), 6, (0, 140, 0), -1)  # unlit
+    assert detect_led(frame) == TrafficSignal.UNKNOWN
+    cv2.circle(frame, (220, 30), 6, (0, 255, 0), -1)
+    cv2.circle(frame, (220, 30), 2, (255, 255, 255), -1)
+    assert detect_led(frame) == TrafficSignal.GREEN
+    cv2.circle(frame, (190, 12), 5, (0, 0, 255), -1)
+    assert detect_led(frame) == TrafficSignal.RED
