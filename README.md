@@ -62,6 +62,8 @@ SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
 
 `--debug`는 같은 추론에서 얻은 화면을 `debug.avi`로 저장한다. 왼쪽은 카메라와 판단 상태, 가운데는 조감도(BEV), 오른쪽은 차선·도로 마스크와 녹색 경로, 자홍색 목표점이다. 마스크 추종 중에는 녹색 선이 참고 중심선이다. 영상은 MJPEG 고정 프레임률 미리보기이며 정확한 시각은 CSV의 `stamp_ns`를 사용한다. 진단 영상은 현장 인물과 장소가 포함될 수 있어 로컬에 보관한다.
 
+`--debug`는 `light_audit.csv`에도 프레임별 신호 판정을 기록한다. [대기 원인 분석](docs/traffic-light-audit.md)에 쓰는 후보 판정은 제어에 전달되지 않는다.
+
 같은 세션을 전체 프레임으로 두 번 실행한 뒤 출력된 경로를 사용해 [첫 분기 구간](docs/entry-windows.csv)만 비교할 수 있다. 통합 저장소에서 Python 3과 NumPy가 필요하다.
 
 ```bash

@@ -111,6 +111,14 @@ def test_debug_video_preserves_predictions_and_counts(tmp_path):
                 row.pop('step_ms')
         outputs.append(rows)
         assert (dest/'debug.avi').exists() is debug
+        assert (dest/'light_audit.csv').exists() is debug
+        if debug:
+            with (dest/'light_audit.csv').open() as stream:
+                audit = list(csv.DictReader(stream))
+            assert [(r['frame'], r['stamp_ns'], r['planner']) for r in audit] == [
+                (r['frame'], r['stamp_ns'], r['light']) for r in rows
+            ]
+            assert all(r['candidate'] == 'unknown' for r in audit)
     assert outputs[0] == outputs[1]
     cap = cv2.VideoCapture(str(dest/'debug.avi'))
     try:
@@ -188,3 +196,17 @@ def test_stride_offsets_keep_absolute_frame_numbers_and_camera_timestamps(tmp_pa
     assert json.loads((dest/'summary.json').read_text())['stride_offset'] == 1
     with pytest.raises(ValueError, match='Offset'):
         replay.evaluate(bag, planner, tmp_path/'bad', stride=2, offset=2)
+
+
+def test_diagnostic_lamp_needs_core_rim_and_dark_housing():
+    from replay_debug import lamp_candidate
+    image = np.zeros((180, 320, 3), np.uint8)
+    cv2.circle(image, (87, 46), 8, (0, 255, 0), -1)
+    assert lamp_candidate(image)[0] == 'unknown'
+    cv2.circle(image, (87, 46), 3, (255, 255, 255), -1)
+    assert lamp_candidate(image) == ('green', 79, 38, 17, 17)
+    cv2.circle(image, (190, 18), 7, (0, 0, 255), -1)
+    cv2.circle(image, (190, 18), 2, (255, 255, 255), -1)
+    assert lamp_candidate(image)[0] == 'red'
+    image[np.all(image == 0, axis=2)] = 200
+    assert lamp_candidate(image)[0] == 'unknown'

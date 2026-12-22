@@ -1,12 +1,52 @@
-"""Render the exact planner input and intermediate geometry, without a second detection."""
+"""Offline-only camera diagnostics. The planner has already produced its command."""
 from contextlib import contextmanager
+import csv
 
 import cv2
 import numpy as np
 
 
+def lamp_candidate(frame):
+    """Inspect an illuminated core, chromatic rim and dark housing at 320x180.
+
+    This comparison misses red lamps. Keep it entirely outside the planner.
+    Coordinates refer to the resized image. Red candidates have priority.
+    """
+    if frame.shape[:2] != (180, 320):
+        frame = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(frame[:90], cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, (0, 105, 80), (8, 255, 255))
+    red |= cv2.inRange(hsv, (170, 105, 80), (180, 255, 255))
+    green = cv2.inRange(hsv, (45, 105, 80), (89, 255, 255))
+    for color, mask in [('red', red), ('green', green)]:
+        joined = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            area = cv2.contourArea(contour)
+            if not 10 <= area <= 750:
+                continue
+            x, y, w, h = cv2.boundingRect(contour)
+            if x <= 0 or y <= 0 or x+w >= 320 or max(w, h) > 1.65 * min(w, h):
+                continue
+            if area < .42*w*h or 4*np.pi*area < .50 * cv2.arcLength(contour, True)**2:
+                continue
+            core = frame[y+h//4:y+h-h//4, x+w//4:x+w-w//4]
+            if core.max() < 245 or core.min(axis=2).max() < 140:
+                continue
+            patch = mask[y:y+h, x:x+w]
+            rim = (patch[:h//3+1], patch[-h//3:], patch[:, :w//3+1], patch[:, -w//3:])
+            if any(cv2.countNonZero(edge) < max(2, area*.06) for edge in rim):
+                continue
+            pad = max(2, round((w+h)/6))
+            near = hsv[max(0, y-pad):y+h+pad, max(0, x-pad):x+w+pad, 2]
+            dark = np.count_nonzero(near < 70) - np.count_nonzero(hsv[y:y+h, x:x+w, 2] < 70)
+            if dark >= .20 * (near.size - h*w):
+                return color, x, y, w, h
+    return 'unknown', None, None, None, None
+
+
 @contextmanager
-def debug_video(dest, stride, enabled):
+def debug_output(dest, stride, enabled):
     if not enabled:
         yield None
         return
@@ -16,7 +56,15 @@ def debug_video(dest, stride, enabled):
     try:
         if not video.isOpened():
             raise RuntimeError('OpenCV MJPEG video writer unavailable')
-        yield video
+        with (dest/'light_audit.csv').open('w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['frame', 'stamp_ns', 'planner', 'candidate', 'x', 'y', 'w', 'h'])
+
+            def capture(frame, row, planner, result):
+                video.write(render(frame, row, planner, result))
+                writer.writerow([row['frame'], row['stamp_ns'], row['light'], *lamp_candidate(frame)])
+
+            yield capture
     finally:
         video.release()
 

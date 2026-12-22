@@ -25,7 +25,7 @@ from sensor_msgs.msg import CompressedImage
 from inference.pipeline import MainPlanner, load_planner_config
 from inference.modules.direction_sign import detector
 from bag_paths import ROUTES, resolve_bag
-from replay_debug import debug_video, render
+from replay_debug import debug_output
 from replay_metrics import summarize
 
 CAMERA = '/camera/image/compressed'
@@ -79,7 +79,7 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
     dest.mkdir(parents=True, exist_ok=False)
     rows = []
     controls = index = 0
-    with (debug_video(dest, stride, debug) as video,
+    with (debug_output(dest, stride, debug) as capture,
           (dest/'recorded.csv').open('w', newline='') as ref,
           (dest/'predicted.csv').open('w', newline='') as out):
         reference = csv.writer(ref)
@@ -110,8 +110,8 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
                        entry_gaps=result.debug['entry_gaps'], entry_aligned=int(result.debug['entry_aligned']),
                        ring_rows=result.debug['ring_rows'], bar_range_m=result.debug['bar_range_m'],
                        passes=result.debug['in_fork_pass_count'], pass_event=int(result.debug['moment_rising']))
-            if video is not None:
-                video.write(render(frame, row, planner, result))
+            if capture is not None:
+                capture(frame, row, planner, result)
             if not rows:
                 writer = csv.DictWriter(out, fieldnames=list(row))
                 writer.writeheader()
@@ -145,7 +145,7 @@ def main():
                         help='offline tracker comparison without mission stop gates')
     parser.add_argument('--roundabout', action='store_true',
                         help='evaluate the IN circle tracker offline, preserving the real camera profile')
-    parser.add_argument('--debug', action='store_true', help='save camera, BEV, masks and target as debug.avi')
+    parser.add_argument('--debug', action='store_true', help='save debug.avi and independent light_audit.csv')
     parser.add_argument('--stride', type=int, default=1)
     parser.add_argument('--stride-offset', type=int, default=0,
                         help='first sampled camera frame in [0, stride)')
