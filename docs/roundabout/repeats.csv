@@ -1,0 +1,4 @@
+case,spawn,lateral_cm,heading_deg,exit_code,passed,reason,sim_seconds,route_ok,shutdown_ok
+offset-20,inout_fork,0.0,0.0,0,True,passed,105.38,True,True
+hybrid,inout_fork,-5.0,0.0,0,True,passed,16.84,True,True
+circle,start,0.0,0.0,0,True,passed,117.09,True,True

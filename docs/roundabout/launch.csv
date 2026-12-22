@@ -1,0 +1,12 @@
+id,case,spawn,lateral_cm,heading_deg,sim_seconds,saturated,motion_ok,route_ok,shutdown_ok,passed,exit_code,reason,clockwise_deg
+1,circle,start,0.0,0.0,117.05,0,True,True,True,True,143,passed,462.97
+2,circle,inout_fork,0.0,0.0,106.18,0,True,True,True,True,0,passed,463.0
+3,circle,in_roundabout_entry,0.0,0.0,89.48,0,True,True,True,True,0,passed,463.1
+4,hybrid,start,5.0,5.0,28.67,0,True,True,True,True,0,passed,
+5,hybrid,start,5.0,5.0,28.41,0,True,True,True,True,0,passed,
+6,hybrid,start,5.0,5.0,28.74,0,True,True,True,True,0,passed,
+7,hybrid,start,5.0,5.0,28.39,0,True,True,True,True,0,passed,
+8,hybrid,start,5.0,5.0,28.49,0,True,True,True,True,0,passed,
+9,hybrid,start,5.0,5.0,28.48,0,True,True,True,True,0,passed,
+10,out,start,0.0,0.0,35.19,0,True,True,True,True,0,passed,
+11,in,inout_fork,0.0,0.0,16.66,0,True,True,True,True,0,passed,

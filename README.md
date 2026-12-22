@@ -2,7 +2,7 @@
 
 ROS 2 Humble 기반의 D-Racer와 Gazebo Classic용 주행 코드다. PC에서는 Docker로 시뮬레이션과 실차 기록 분석을 하고, TOPST D3-G에서는 네이티브 환경으로 실행한다. 개발 기준은 통합 브랜치다. 대회 당시 설정과 결과는 [문서 목차](docs/README.md)에 남아 있다.
 
-[설치와 새 PC 복구](docs/setup.md) · [IN 진입 시험](docs/entry-validation.md) · [통합 검증 이력](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
+[설치와 새 PC 복구](docs/setup.md) · [IN 진입 시험](docs/entry-validation.md) · [회전교차로 검증](docs/roundabout-validation.md) · [통합 검증 이력](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
 
 ## PC에서 실행
 
@@ -40,6 +40,18 @@ Linux 또는 WSL에서 Git, Python 3, Docker BuildKit을 준비하고 이 저장
 
 자동 검증은 결과를 수집한 뒤 격리된 Gazebo 서버에 종료를 요청한다. 서버가 종료되면 ROS 노드를 정리한다. `route_ok`는 기준선 통과, `server_stop_ok`는 종료 요청과 대기 완료, `shutdown_ok`는 자식 프로세스를 포함한 정상 종료 여부다. 전체 성공 여부는 `passed`와 명령 종료 코드로 확인한다.
 
+### IN 회전교차로 한 바퀴와 출구 검사
+
+```bash
+./run.sh sim --headless --verify-roundabout
+./run.sh sim --headless --verify-roundabout --capture spawn_pose:=in_roundabout_entry
+./run.sh sim --headless --verify-roundabout --lateral-cm 5 --heading-deg -5 spawn_pose:=inout_fork
+```
+
+기본 `start`에서 출발하면 첫 IN 분기, 원형 차로 진입, 시계 방향 한 바퀴 이상, 출구 세 지점을 첫 전진 후 150초 안에 확인한다. `--seconds`로 제한을 바꾼다. 출구 마지막 지점은 흰색 도로로 합류하기 전이다. 시작 오차는 진행 방향 기준 왼쪽이 양의 cm, 반시계가 양의 도다. [회전교차로 검증 기록](docs/roundabout-validation.md)에 기준 좌표와 반복 시험 결과가 있다.
+
+통과 판정은 차량 기준점에 적용한다. LIMO 차체 충돌 상자는 첫 바퀴에서 이론상 차로 경계를 넘은 구간이 있었다. 통합 저장소에서 `python3 -m tools.roundabout_clearance "$sim_run_dir"`로 첫 바퀴를 마친 실행 폴더의 여유 폭을 확인한다. Python 3과 PyYAML이 필요하다. 음수는 경계 초과를 뜻한다.
+
 ## 실차 기록 재생
 
 기본 경로는 저장소와 같은 부모 아래의 `data/bags/`다. 별칭은 `sessions.csv`의 `course` 열을 사용한다. `in`, `out`, `in_cam`, `out_cam`, `sign_left`, `sign_right`를 지원한다. 별칭 파일 없이도 Humble SQLite3 bag 디렉터리를 직접 지정할 수 있다.
@@ -48,6 +60,7 @@ Linux 또는 WSL에서 Git, Python 3, Docker BuildKit을 준비하고 이 저장
 ./run.sh replay out_cam
 ./run.sh replay in_cam --debug
 ./run.sh replay in_cam --tracking-only --debug
+./run.sh replay in_cam --roundabout --tracking-only --debug
 ./run.sh replay bag_auto_20260716_004154
 ./run.sh replay ../data/bags/bag_20260715_211840 --limit 100
 SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
@@ -55,7 +68,8 @@ SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
 ```
 
 - OUT·IN 주행 기록 6개는 폴더명으로 경로를 선택한다. 나머지는 기본 IN으로 처리한다. `--route out` 또는 `--route in`으로 지정할 수 있다.
-- 프레임은 bag의 기록 시각순으로 처리한다. 재생 속도는 계산 속도에 따르며 추론 명령이 다음 영상을 바꾸지 않는다. `--stride 3`은 0, 3, 6번 순으로 처리한다. 건너뛴 영상은 연속 검출 판정에도 들어가지 않는다.
+- 프레임은 bag의 기록 시각순으로 처리한다. 재생 속도는 계산 속도에 따르며 추론 명령이 다음 영상을 바꾸지 않는다. `--stride 3`은 0, 3, 6번 순으로 처리한다. 여기에 `--stride-offset 1`을 붙이면 1, 4, 7번 순이다. 건너뛴 영상은 연속 검출 판정에도 들어가지 않는다.
+- `--roundabout`은 IN 실차 카메라·차량 설정에 Gazebo에서 쓰는 원호 추적과 통과 판정을 적용한다. Replay의 기본 동작은 실차 설정을 따른다.
 - `--tracking-only`는 오프라인 추종 비교에서만 출발·적색·ArUco 정지 조건을 끈다. `--tracker mask_p|pp|hybrid|stanley`는 일반 구간만 바꾼다. 실차 옵션에 두 기능이 없다.
 - 결과는 `runs/replay/<세션>/<실행시각>/` 아래에 쌓인다. `predicted.csv`는 플래너 출력, `recorded.csv`는 원본 제어, `summary.json`은 통계·라이브러리 버전·설정 및 모델 해시를 담는다. 원본 제어가 없으면 헤더만 남는다. `--limit`을 쓰면 마지막 처리 영상까지 읽는다.
 - SQLite를 읽기 전용으로 열고 카메라와 참조용 제어만 역직렬화한다. ROS 노드나 통신을 시작하지 않는다. 조이스틱 입력은 무시한다. PC에서는 선택한 bag 한 개를 읽기 전용으로 마운트하고 네트워크를 끈다.
@@ -64,10 +78,11 @@ SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
 
 `--debug`는 `light_audit.csv`에도 프레임별 신호 판정을 기록한다. [대기 원인 분석](docs/traffic-light-audit.md)에 쓰는 후보 판정은 제어에 전달되지 않는다.
 
-같은 세션을 전체 프레임으로 두 번 실행한 뒤 출력된 경로를 사용해 [첫 분기 구간](docs/entry-windows.csv)만 비교할 수 있다. 통합 저장소에서 Python 3과 NumPy가 필요하다.
+같은 세션을 같은 정지 정책으로 두 번 실행한다. 예를 들어 `in_cam --tracking-only`와 여기에 `--roundabout`을 붙인 결과 경로를 아래 두 변수에 넣고, 통합 저장소에서 Python 3과 NumPy로 비교한다. [첫 분기](docs/entry-windows.csv)는 전체 프레임이 필요하다. [IN 회전교차로](docs/roundabout-windows.csv)는 간격과 시작 오프셋이 같은 표본도 지원한다.
 
 ```bash
 python3 tools/compare_replays.py --split "$baseline_dir" "$candidate_dir"
+python3 tools/compare_replays.py --roundabout "$baseline_dir" "$candidate_dir"
 ```
 
 ## D3-G 보드
