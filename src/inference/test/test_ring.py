@@ -124,6 +124,11 @@ def test_camera_only_sequence_keeps_first_exit_and_takes_second():
     for i in range(3):
         merged = step(25+.1*i, blank, white=True)
     assert merged.state == DrivingState.NORMAL
+    assert merged.decision == 'return_white'
+    stopped = step(25.4, blank, white=True, red=True)
+    assert stopped.path_source is PathSource.STOP and stopped.command.throttle == 0.
+    lost = step(25.5, blank)
+    assert lost.command.throttle == 0. and lost.command.steering == .1
     for i in range(3):
         assert step(26+i, markings()).state == DrivingState.NORMAL
 

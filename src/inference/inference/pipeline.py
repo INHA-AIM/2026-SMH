@@ -17,6 +17,7 @@ import yaml
 from inference.modules import aruco_detection, lane_detection, traffic_sign
 from inference.modules.perception.entry import EMPTY, EntryTracker
 from inference.modules.perception.ring import RingTracker
+from inference.modules.perception.return_lane import white_path
 from inference.types import (
     ControlCommand,
     DrivingState,
@@ -594,6 +595,7 @@ class MainPlanner:
         self._entry = EntryTracker()
         self._ring = RingTracker()
         self._roundabout_complete = False
+        self._return_paired = False
         self._white_frames = 0
         self.capture_debug = False
         self.lane_debug = None
@@ -2283,7 +2285,7 @@ class MainPlanner:
             DrivingState.ROUNDABOUT_EXIT_READY,
             DrivingState.ROUNDABOUT_EXIT,
         )
-        if in_roundabout:
+        if in_roundabout or self._roundabout_complete:
             desired_lookahead = self.config.roundabout_lookahead_m
             curve_ratio = float(
                 np.clip(
@@ -2313,11 +2315,17 @@ class MainPlanner:
         # Pure pursuit already accounts for that curvature.
         if fitted_arc:
             heading_steering = 0.
+        elif self._roundabout_complete and self._return_paired:
+            heading_steering *= .4
         raw = pp_steering + heading_steering + cte_steering
         dead = float(self.config.steer_command_deadband)
         if dead > 0.0 and abs(raw) < dead:
             raw = 0.0
         dt = self.config.nominal_control_dt_sec if dt_sec is None else max(0.0, dt_sec)
+        if self._roundabout_complete and apply_rate_limit:
+            # Filter only fresh, valid white-road steering. At sparse frame
+            # rates exp(-dt/tau) vanishes, leaving the current observation.
+            raw += math.exp(-dt/.06) * (self._steering-raw)
         if apply_rate_limit:
             self._apply_rate_limited_steering(raw, dt)
             steered = self._steering
@@ -2495,7 +2503,7 @@ class MainPlanner:
         pass_seen = False
         on_ring = ring_policy and self.state in (
             DrivingState.ROUNDABOUT_CIRCLE, DrivingState.ROUNDABOUT_EXIT)
-        if track_entry or self.capture_debug or on_ring:
+        if track_entry or self.capture_debug or on_ring or self._roundabout_complete:
             lane, self.lane_debug = lane_detection.detect_with_debug(frame, **lane_options)
         else:
             lane = lane_detection.detect(frame, **lane_options)
@@ -2647,6 +2655,16 @@ class MainPlanner:
                 path = entry.points
             pursuit = self._pure_pursuit(path, dt_sec)
             decision = 'roundabout_exit_paint' if entry.valid else 'roundabout_exit_lane'
+        elif self._roundabout_complete:
+            paint = white_path(self.lane_debug, lane, self.config.track_half_width_m,
+                               missing=path_source is PathSource.NONE)
+            if paint.valid:
+                path = paint.points
+                path_source = PathSource.WHITE_CENTERLINE
+                path_confidence = paint.paired / len(path)
+                self._return_paired = True
+            pursuit = self._pure_pursuit(path, dt_sec)
+            decision = 'return_paint' if paint.valid else 'return_white'
         elif self.state is DrivingState.IN_ENTRY:
             path_source = PathSource.YELLOW_CENTERLINE if entry.valid else PathSource.NONE
             path_confidence = entry.paired / max(1, len(entry.points))
@@ -2772,8 +2790,6 @@ class MainPlanner:
         else:
             forkish = self._forkish_for_mask(lane)
             tracker = str(self.config.normal_tracker or 'pp').lower()
-            if self._roundabout_complete:
-                tracker = 'pp'
             # Circle: follow yellow/white paint path (PP/Stanley), not free-space COM.
             if self.state is DrivingState.ROUNDABOUT_CIRCLE:
                 ct = str(self.config.circle_tracker or 'pp').strip().lower()
