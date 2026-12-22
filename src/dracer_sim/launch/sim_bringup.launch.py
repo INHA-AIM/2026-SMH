@@ -164,19 +164,12 @@ def launch_setup(context, *args, **kwargs):
         f'x={spawn_x} y={spawn_y} z={spawn_z_val} yaw={spawn_yaw}'
       )
     ),
+    # Humble's state publisher retains the URDF on /robot_description for
+    # late subscribers. Gazebo receives a file with its own mesh paths.
     Node(
       package='robot_state_publisher',
       executable='robot_state_publisher',
       name='robot_state_publisher',
-      output='screen',
-      parameters=[
-        {'robot_description': robot_description, 'use_sim_time': use_sim_time},
-      ],
-    ),
-    Node(
-      package='dracer_sim',
-      executable='sim_robot_description_publisher',
-      name='robot_description_publisher',
       output='screen',
       parameters=[
         {'robot_description': robot_description, 'use_sim_time': use_sim_time},

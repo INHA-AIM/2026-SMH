@@ -13,7 +13,7 @@ D-Racer 실기와 **동일한 ROS2 토픽**으로 개발·검증하기 위한 Ga
 | `/control` | `control_msgs/Control` | throttle (−1=후/+1=전) / steering (−1=좌/+1=우) — 실차와 동일 |
 | `/battery_status` | `battery_msgs/Battery` | 시뮬 스텁 (80%) |
 | `/joint_states` | `sensor_msgs/JointState` | Gazebo 관절 |
-| `/robot_description` | `std_msgs/String` | (디버그용, 기본 시각화 없음) |
+| `/robot_description` | `std_msgs/String` | `robot_state_publisher`가 보관하는 URDF. 시작 후 구독할 때는 `TRANSIENT_LOCAL` 사용 |
 
 하드웨어 `camera_node`, `control_node`, `battery_node`는 **실행하지 않습니다**.
 
