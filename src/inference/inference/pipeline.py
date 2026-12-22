@@ -801,9 +801,10 @@ class MainPlanner:
             self.desired_turn = TurnSign.RIGHT
             self._fork_locked_turn = TurnSign.RIGHT
 
-    def _track_ring_exit(self, lane, path_source, now_sec):
+    def _track_ring_exit(self, lane, path_source, now_sec, sparse_interval):
         """Follow the left bend, its yellow extension and finally the white road."""
-        arc = self._ring.exit_path(self.lane_debug, lane, self.config)
+        arc = self._ring.exit_path(self.lane_debug, lane, self.config,
+                                   sparse_interval=sparse_interval)
         if arc is not None:
             self._entry.reset()
             self._white_frames = 0
@@ -2422,6 +2423,7 @@ class MainPlanner:
         return ControlCommand(steering=steering, throttle=throttle)
 
     def step(self, frame: np.ndarray, *, now_sec: float) -> PlannerOutput:
+        interval = 0. if self._last_step_time_sec is None else now_sec - self._last_step_time_sec
         dt_sec = self._step_dt(now_sec)
         # Feed last lock into perception so overlays / publish drop the
         # opposite fork and ignore merge-lane starts (active_lane policy).
@@ -2474,6 +2476,7 @@ class MainPlanner:
             prefer_yellow and self.config.track_ring and self.config.in_exit_use_moment
             and self._forced_turn is TurnSign.UNKNOWN
         )
+        sparse = ring_policy and .16 <= interval <= .65
         if ring_policy:
             # The marker and both arc fits use the camera masks directly.
             enable_fork = False
@@ -2502,12 +2505,16 @@ class MainPlanner:
             self._white_frames = 0
         elif on_ring and self.state is DrivingState.ROUNDABOUT_CIRCLE:
             arc, bar_range, pass_seen = self._ring.update(
-                self.lane_debug, lane, self.config, now_sec)
+                self.lane_debug, lane, self.config, now_sec, sparse=sparse)
         elif track_entry:
-            entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m)
+            entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m,
+                                       sparse=sparse)
             if self.state is DrivingState.NORMAL and self._entry.seen >= 2:
                 self._set_state(DrivingState.IN_ENTRY, now_sec)
-            elif self.state is DrivingState.IN_ENTRY and self._entry.straight >= 3:
+            elif self.state is DrivingState.IN_ENTRY and (
+                self._entry.straight >= 3
+                or (sparse and self._entry.aligned_pair)
+            ):
                 self._set_state(DrivingState.ROUNDABOUT_CIRCLE, now_sec)
                 self._entry.reset()
         # A stationary car must not consume a junction or lock an unconfirmed sign.
@@ -2571,7 +2578,8 @@ class MainPlanner:
                 self._set_state(DrivingState.ROUNDABOUT_EXIT, now_sec)
                 self._entry.reset()
             if self.state is DrivingState.ROUNDABOUT_EXIT:
-                arc, entry = self._track_ring_exit(lane, path_source, now_sec)
+                arc, entry = self._track_ring_exit(
+                    lane, path_source, now_sec, interval if sparse else 0.)
         elif not frozen and self.state is DrivingState.ROUNDABOUT_CIRCLE:
             enough_time = elapsed >= self.config.min_lap_time_sec
             if self.config.in_exit_use_moment:

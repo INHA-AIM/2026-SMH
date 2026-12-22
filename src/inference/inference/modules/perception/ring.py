@@ -44,7 +44,7 @@ def _templates(shape, mpp, x_max, radius, half, left):
     return cx, cy, np.where(valid, rows * w + cols, h * w)
 
 
-def fit_arc(mask, mpp, x_max, radius, half, prior=None, left=False, *, white=False):
+def fit_arc(mask, mpp, x_max, radius, half, prior=None, left=False, *, white=False, prior_scale=1.):
     """Score both offsets, allowing a single visible stripe near occlusions."""
     if (not mask.size or not all(map(math.isfinite, (mpp, x_max, radius, half)))
             or mpp <= 0 or not 0 < half < radius or not np.any(mask)):
@@ -58,7 +58,7 @@ def fit_arc(mask, mpp, x_max, radius, half, prior=None, left=False, *, white=Fal
     votes = values[index]
     scores = votes.sum(axis=(-1, -2))
     px, py = prior if prior is not None else (-.25, -radius)
-    scores -= ((cx - px) / .125)**2 + ((cy[:, None] - py) / .065)**2
+    scores -= (((cx - px) / .125)**2 + ((cy[:, None] - py) / .065)**2) / prior_scale**2
     i, j = np.unravel_index(scores.argmax(), scores.shape)
     hits = votes[i, j].max(axis=0) > .35
     a, b = float(cx[j]), float(cy[i])
@@ -104,6 +104,33 @@ def crossing_range(mask, mpp, x_max):
     return float(np.median(candidates)) if candidates else None
 
 
+def preview_range(mask, mpp, x_max, radius, half, arc):
+    """Look for a stripe spanning the lane farther along the observed bend.
+
+    Measure transverse paint at small angular offsets from the local radius.
+    Ignore the actual boundaries. This preview can only support a later near
+    observation, never count a pass or directly select an exit.
+    """
+    forward = np.arange(.51, 1.231, .01)
+    sine = (forward - arc.cx) / radius
+    side = arc.cy + radius * np.sqrt(np.maximum(0., 1. - sine**2))
+    angle = np.arcsin(np.clip(sine, -1., 1.))[None, :, None]
+    angle = angle + np.arange(-.30, .31, .10)[:, None, None]
+    offsets = np.linspace(-half + .045, half - .045, 14)
+    x = forward[None, :, None] + np.sin(angle) * offsets
+    y = side[None, :, None] + np.cos(angle) * offsets
+    h, w = mask.shape
+    cols = np.rint(w * .5 - y / mpp).astype(int)
+    rows = np.rint((x_max - x) / mpp).astype(int)
+    valid = ((rows >= 0) & (rows < h) & (cols >= 0) & (cols < w)
+             & (sine[None, :, None] < 1.) & (angle >= .08) & (angle < 1.38)
+             & (side[None, :, None] > -.61))
+    painted = mask.ravel()[np.where(valid, rows * w + cols, 0)] > 0
+    support = (painted & valid).sum(axis=-1).max(axis=0)
+    i = support.argmax()
+    return float(forward[i]) if support[i] >= 8 else None
+
+
 @dataclass
 class PassMarker:
     """Count a closing approach once, requiring clearance before another pass."""
@@ -115,7 +142,7 @@ class PassMarker:
     def interrupt(self):
         self.farthest = 0.
 
-    def update(self, distance, now, min_separation):
+    def update(self, distance, now, min_separation, *, preview=False, sparse=False):
         if self.last_seen is not None:
             gap = now - self.last_seen
             if gap <= 0 or gap > .65:
@@ -126,7 +153,10 @@ class PassMarker:
             return False
         self.last_seen = now
         self.farthest = max(self.farthest, distance)
-        if self.latched or distance > .43 or self.farthest - distance < .025:
+        closing = self.farthest - distance
+        if self.latched or preview or closing < .025:
+            return False
+        if distance > .43 and not (sparse and closing >= .14):
             return False
         if self.last_pass is not None and now - self.last_pass < min_separation:
             return False
@@ -141,10 +171,11 @@ class RingTracker:
         self.marker = PassMarker()
         self.prior = None
         self.last_fit = None
-        self.exit_prior = (.83, -.77)
+        self.exit_prior = None
         self.straight = False
 
-    def update(self, debug, lane, config, now):
+    def update(self, debug, lane, config, now, *, sparse=False):
+        preview = False
         if self.last_fit is not None and not 0 <= now - self.last_fit <= .65:
             self.prior = None
         mpp, x_max = lane.meters_per_pixel, lane.x_forward_max
@@ -158,6 +189,10 @@ class RingTracker:
         # paint can leave fewer rows once the car reaches the junction.
         if arc and arc.near >= 3 and arc.coverage >= (10 if self.prior else 22):
             distance = crossing_range(paint, mpp, x_max)
+            if distance is None and sparse:
+                distance = preview_range(paint, mpp, x_max, config.ring_radius_m,
+                                         config.track_half_width_m, arc)
+                preview = distance is not None
         elif self.prior:
             # Clipped paint can sustain a bend, never start one or count a pass.
             arc = fit_arc(_bright_stripes(debug.bev, mpp), *geometry, white=True)
@@ -168,18 +203,23 @@ class RingTracker:
         if arc:
             self.prior = arc.cx, arc.cy
             self.last_fit = now
-        event = self.marker.update(distance, now, config.min_lap_time_sec)
+        event = self.marker.update(distance, now, config.min_lap_time_sec,
+                                   preview=preview, sparse=sparse)
         return arc, distance, event
 
-    def exit_path(self, debug, lane, config):
+    def exit_path(self, debug, lane, config, *, sparse_interval=0.):
         if self.straight or not debug.bev.size:
             return None
         paint = yellow_paint(debug.bev, debug.yellow_bev)
+        # Allow greater displacement between observations of the turn. The
+        # first fit uses the approach geometry even if frames are far apart.
+        scale = math.sqrt(30. * sparse_interval) if self.exit_prior and sparse_interval else 1.
         arc = fit_arc(paint, lane.meters_per_pixel, lane.x_forward_max, config.exit_radius_m,
-                      config.track_half_width_m, self.exit_prior, left=True)
+                      config.track_half_width_m, self.exit_prior or (.83, -.77), left=True,
+                      prior_scale=scale)
         # Once past the bend, prefer the outgoing straight over nearby
         # crossing paint. Never latch the straight on a missing approach.
-        if self.exit_prior[0] < 0 and (not arc or arc.coverage < 21):
+        if self.exit_prior and self.exit_prior[0] < 0 and (not arc or arc.coverage < 21):
             self.straight = True
             return None
         if arc and arc.coverage >= 18 and arc.near >= 4:

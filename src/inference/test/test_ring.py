@@ -191,3 +191,66 @@ def test_replay_opt_in_preserves_real_geometry_and_stop_policy():
     assert replay == replace(real, track_ring=True, roundabout_lookahead_m=.65)
     assert not load_planner_config(route_mode='out', profile='sim').track_ring
     assert not load_planner_config(route_mode='out', profile='real', replay_roundabout=True).track_ring
+
+
+def test_preview_support_needs_an_independent_near_stripe_to_count():
+    from inference.modules.perception.ring import preview_range
+
+    curve = fit_arc(markings(), MPP, 1.5, 1.46, .175)
+    mask = np.zeros_like(markings())
+    # Mark one radial segment across the drivable width at x=0.75 m.
+    angle = np.arcsin(1. / 1.46)
+    at = []
+    for radius in (1.33, 1.59):
+        x = -.25 + radius*np.sin(angle)
+        y = -1.46 + radius*np.cos(angle)
+        at.append((round(193-y/MPP), round((1.5-x)/MPP)))
+    cv2.line(mask, *at, 255, 5)
+    assert crossing_range(mask, MPP, 1.5) is None
+    distance = preview_range(mask, MPP, 1.5, 1.46, .175, curve)
+    assert distance == pytest.approx(.75, abs=.04)
+    marker = PassMarker()
+    assert not marker.update(distance, 1., 5., sparse=True, preview=True)
+    assert not marker.update(.53, 1.3, 5., sparse=True, preview=True)
+    assert marker.update(.46, 1.6, 5., sparse=True)
+    assert not marker.update(.31, 1.9, 5., sparse=True)
+    assert not marker.update(.85, 8., 5., sparse=True, preview=True)
+    assert not marker.update(.4, 10., 5., sparse=True)
+
+
+def test_ordinary_sampling_keeps_the_near_threshold():
+    marker = PassMarker()
+    assert not marker.update(.59, 1., 5.)
+    assert not marker.update(.44, 1.1, 5.)
+    assert marker.update(.39, 1.2, 5.)
+
+
+def test_sparse_entry_needs_adjacent_paired_measurements_and_alignment():
+    from inference.modules.perception.entry import EntryTracker
+
+    tracker = EntryTracker()
+    lane = LaneDetections(meters_per_pixel=MPP, x_forward_max=1.5)
+
+    def painted(cols):
+        mask = np.zeros((321, 386), np.uint8)
+        for col in cols:
+            mask[:, col-2:col+3] = 255
+        bev = np.zeros((*mask.shape, 3), np.uint8)
+        bev[mask > 0] = (30, 180, 250)
+        return LaneDebugFrame(bev=bev, yellow_bev=mask)
+
+    pair = painted([149, 237])
+    single = painted([149])
+    assert tracker.update(pair, lane, .175, sparse=True).aligned
+    assert not tracker.aligned_pair
+    tracker.update(single, lane, .175, sparse=True)
+    assert not tracker.aligned_pair
+    tracker.update(pair, lane, .175, sparse=True)
+    assert not tracker.aligned_pair
+    tracker.update(pair, lane, .175, sparse=True)
+    assert tracker.aligned_pair
+    tracker.reset()
+    assert not tracker.aligned_pair
+    # Reacquire a complete observed pair after a stale single-edge choice.
+    tracker.previous = .35
+    assert tracker.update(pair, lane, .175, sparse=True).paired > 20

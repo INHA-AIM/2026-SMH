@@ -130,21 +130,31 @@ class EntryTracker:
     previous: float | None = None
     seen: int = 0
     straight: int = 0
+    supported: int = 0
+    aligned_pair: bool = False
 
     def reset(self):
         self.previous = None
-        self.seen = self.straight = 0
+        self.seen = self.straight = self.supported = 0
+        self.aligned_pair = False
 
-    def update(self, debug, lane, half_width: float) -> StripePath:
+    def update(self, debug, lane, half_width: float, *, sparse=False) -> StripePath:
         if not debug.bev.size:
             self.reset()
             return EMPTY
         yellow = yellow_paint(debug.bev, debug.yellow_bev)
         path = paint_path(yellow, lane.meters_per_pixel, lane.x_forward_max,
                           half_width, self.previous)
+        if sparse and self.previous is not None and path.paired < 4:
+            # A stale single-edge choice can conceal a new matched pair.
+            fresh = paint_path(yellow, lane.meters_per_pixel, lane.x_forward_max, half_width)
+            if fresh.paired >= 12:
+                path = fresh
         # One yellow-looking edge (e.g. a warm reflection) is ambiguous.
         # Require paired support to enter. A single edge can sustain a turn.
         self.seen = self.seen+1 if path.paired >= 4 else 0
+        self.supported = self.supported + 1 if path.paired >= 12 else 0
+        self.aligned_pair = self.supported >= 2 and (path.aligned or self.straight > 0)
         self.straight = self.straight+1 if path.aligned else 0
         if path.valid and (self.previous is not None or self.seen):
             self.previous = float(path.points[0, 1])
