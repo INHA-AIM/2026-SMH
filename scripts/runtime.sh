@@ -30,6 +30,8 @@ case "$cmd" in
     exec python3 tools/replay.py "$@"
     ;;
   sim)
+    probe=(--gui)
+    display=(view:=none viz:=lane)
     if [[ ${1:-} == --headless ]]; then
       shift
       # Each container has its own X socket. Keep launch as PID 2 so Docker
@@ -41,18 +43,14 @@ case "$cmd" in
         sleep 0.1
       done
       [[ -S /tmp/.X11-unix/X99 ]] || exit 1
-      if [[ ${1:-} == --verify ]]; then
-        shift
-        exec python3 tools/sim_probe.py "$@"
-      fi
-      exec ros2 launch dracer_sim sim_auto_driving.launch.py \
-        headless:=true view:=none viz:=off use_lane_view:=false "$@"
+      probe=()
+      display=(headless:=true view:=none viz:=off use_lane_view:=false)
     fi
-    if [[ ${1:-} == --verify ]]; then
-      shift
-      exec python3 tools/sim_probe.py --gui "$@"
+    if [[ ${1:-} == --verify || ${1:-} == --verify-route ]]; then
+      if [[ $1 == --verify ]]; then shift; fi
+      exec python3 tools/sim_probe.py "${probe[@]}" "$@"
     fi
-    exec ros2 launch dracer_sim sim_auto_driving.launch.py view:=none viz:=lane "$@"
+    exec ros2 launch dracer_sim sim_auto_driving.launch.py "${display[@]}" "$@"
     ;;
   real)
     [[ $target == board && $(uname -m) == aarch64 ]] || exit 2
