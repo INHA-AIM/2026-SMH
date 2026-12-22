@@ -16,6 +16,7 @@ import yaml
 
 from inference.modules import aruco_detection, lane_detection, traffic_sign
 from inference.modules.perception.entry import EMPTY, EntryTracker
+from inference.modules.perception.ring import RingTracker
 from inference.types import (
     ControlCommand,
     DrivingState,
@@ -128,6 +129,9 @@ class PlannerConfig:
     fork_exit_off_frames: int = 8
     roundabout_entry_on_yellow: bool = True
     track_in_entry: bool = False
+    track_ring: bool = False
+    ring_radius_m: float = 1.46
+    exit_radius_m: float = .965
     min_lap_time_sec: float = 5.0
     exit_branch_rank: int = 0
     # IN: moment-driven keep then exit (rank 1 = right keep, 0 = left exit).
@@ -243,6 +247,7 @@ def load_planner_config(
     *,
     route_mode: str | None = None,
     profile: str | None = None,
+    replay_roundabout: bool = False,
 ) -> PlannerConfig:
     cfg_path = Path(path).expanduser() if path else default_planner_config_path()
     data: dict[str, Any] = {}
@@ -268,6 +273,8 @@ def load_planner_config(
     stanley = _section(data, 'stanley')
     selected_route = route_mode or route.get('mode', RouteMode.OUT.value)
     mode = RouteMode(str(selected_route).lower())
+    track_ring = (mode is RouteMode.IN and rb.get('in_exit_use_moment', True)
+                  and (bool(rb.get('track_ring', False)) or replay_roundabout))
     # IN → yellow priority by default; OUT → white (prefer_yellow false).
     if mode is RouteMode.IN:
         prefer_yellow = bool(route.get('prefer_yellow', True))
@@ -366,6 +373,9 @@ def load_planner_config(
         fork_exit_off_frames=max(1, int(path_cfg.get('fork_exit_off_frames', 8))),
         roundabout_entry_on_yellow=bool(rb.get('entry_on_yellow', True)),
         track_in_entry=bool(rb.get('track_entry', False)),
+        track_ring=track_ring,
+        ring_radius_m=float(rb.get('radius_m', 1.46)),
+        exit_radius_m=float(rb.get('exit_radius_m', .965)),
         min_lap_time_sec=max(0.0, float(rb.get('min_lap_time_sec', 5.0))),
         exit_branch_rank=int(rb.get('exit_branch_rank', 0)),
         in_exit_use_moment=bool(rb.get('in_exit_use_moment', True)),
@@ -379,7 +389,7 @@ def load_planner_config(
         crossing_on_frames=max(1, int(rb.get('crossing_on_frames', 2))),
         crossing_off_frames=max(1, int(rb.get('crossing_off_frames', 5))),
         roundabout_lookahead_m=max(
-            0.05, float(rb.get('lookahead_m', 0.32))
+            0.05, float(rb.get('arc_lookahead_m' if track_ring else 'lookahead_m', 0.32))
         ),
         roundabout_throttle=float(
             np.clip(rb.get('throttle', 0.06), -1.0, 1.0)
@@ -582,6 +592,9 @@ class MainPlanner:
         self._last_fork_arm_reason = 'none'
         self._roundabout_started_at: float | None = None
         self._entry = EntryTracker()
+        self._ring = RingTracker()
+        self._roundabout_complete = False
+        self._white_frames = 0
         self.capture_debug = False
         self.lane_debug = None
         self.debug_path = EMPTY.points
@@ -640,6 +653,8 @@ class MainPlanner:
         self.state = state
         if state == DrivingState.ROUNDABOUT_CIRCLE:
             self._roundabout_started_at = now_sec
+            self._ring = RingTracker()
+            self._white_frames = 0
             self.branch_counter.reset()
             self.crossing_counter.reset()
             self.moment_counter.reset()
@@ -786,6 +801,24 @@ class MainPlanner:
             self.desired_turn = TurnSign.RIGHT
             self._fork_locked_turn = TurnSign.RIGHT
 
+    def _track_ring_exit(self, lane, path_source, now_sec):
+        """Follow the left bend, its yellow extension and finally the white road."""
+        arc = self._ring.exit_path(self.lane_debug, lane, self.config)
+        if arc is not None:
+            self._entry.reset()
+            self._white_frames = 0
+            return arc, EMPTY
+        entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m)
+        white = not entry.valid and path_source is PathSource.WHITE_CENTERLINE
+        self._white_frames = self._white_frames + 1 if white else 0
+        if self._white_frames >= 3:
+            self._roundabout_complete = True
+            self._fork_selected_rank = None
+            self._fork_locked_turn = self.desired_turn = TurnSign.UNKNOWN
+            self._fork_selection_reason = 'none'
+            self._set_state(DrivingState.NORMAL, now_sec)
+        return None, entry
+
     def force_fork_choice(
         self,
         turn: TurnSign,
@@ -903,8 +936,9 @@ class MainPlanner:
             self._yellow_valid_frames + 1 if yellow_valid else 0
         )
 
-        if self.config.route_mode is RouteMode.OUT or not self.config.prefer_yellow:
-            # Out SSOT: white only — yellow paint must not pull the robot.
+        if (self.config.route_mode is RouteMode.OUT or not self.config.prefer_yellow
+                or self._roundabout_complete):
+            # OUT and the road beyond the IN merge use the white lane.
             if white_valid:
                 return (
                     np.asarray(lane.white_centerline, dtype=np.float32),
@@ -2235,7 +2269,8 @@ class MainPlanner:
         )
 
     def _pure_pursuit(
-        self, path: np.ndarray, dt_sec: float | None = None, *, apply_rate_limit: bool = True
+        self, path: np.ndarray, dt_sec: float | None = None, *,
+        apply_rate_limit: bool = True, fitted_arc: bool = False,
     ) -> PursuitResult:
         rear_axle_path = self._path_in_rear_axle_frame(path)
         xy = self._ordered_path(rear_axle_path)
@@ -2275,6 +2310,10 @@ class MainPlanner:
         cte = self._cross_track_error(xy)
         cte_steering = self._cte_correction(cte)
         heading_error, heading_steering = self._heading_correction(xy)
+        # The ahead tangent of a correctly tracked circle is nonzero.
+        # Pure pursuit already accounts for that curvature.
+        if fitted_arc:
+            heading_steering = 0.
         raw = pp_steering + heading_steering + cte_steering
         dead = float(self.config.steer_command_deadband)
         if dead > 0.0 and abs(raw) < dead:
@@ -2395,7 +2434,7 @@ class MainPlanner:
             active_rank = int(self._fork_selected_rank)
         # Course contract: Out → white-only forks; In → yellow-first.
         prefer_yellow = (
-            bool(self.config.prefer_yellow)
+            bool(self.config.prefer_yellow) and not self._roundabout_complete
             if self.config.route_mode is RouteMode.IN
             else False
         )
@@ -2431,6 +2470,14 @@ class MainPlanner:
             )
         else:
             self._last_fork_arm_reason = 'stop'
+        ring_policy = (
+            prefer_yellow and self.config.track_ring and self.config.in_exit_use_moment
+            and self._forced_turn is TurnSign.UNKNOWN
+        )
+        if ring_policy:
+            # The marker and both arc fits use the camera masks directly.
+            enable_fork = False
+            self._last_fork_arm_reason = 'ring_paint'
         self._fork_perception_enabled = enable_fork
         track_entry = (prefer_yellow and self.config.track_in_entry
                        and self.config.roundabout_entry_on_yellow
@@ -2441,12 +2488,21 @@ class MainPlanner:
             enable_fork=enable_fork,
         )
         entry = EMPTY
-        if track_entry or self.capture_debug:
+        arc = bar_range = None
+        pass_seen = False
+        on_ring = ring_policy and self.state in (
+            DrivingState.ROUNDABOUT_CIRCLE, DrivingState.ROUNDABOUT_EXIT)
+        if track_entry or self.capture_debug or on_ring:
             lane, self.lane_debug = lane_detection.detect_with_debug(frame, **lane_options)
         else:
             lane = lane_detection.detect(frame, **lane_options)
         if frozen:
             self._entry.reset()
+            self._ring.marker.interrupt()
+            self._white_frames = 0
+        elif on_ring and self.state is DrivingState.ROUNDABOUT_CIRCLE:
+            arc, bar_range, pass_seen = self._ring.update(
+                self.lane_debug, lane, self.config, now_sec)
         elif track_entry:
             entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m)
             if self.state is DrivingState.NORMAL and self._entry.seen >= 2:
@@ -2465,9 +2521,12 @@ class MainPlanner:
             confirmed = not sign_required or self.desired_turn is not TurnSign.UNKNOWN
             branch_event = self.branch_counter.update(bool(confirmed and lane.fork_active))
             crossing_event = self.crossing_counter.update(bool(lane.yellow_crossing_line))
-            moment_rising = self.moment_counter.update(
-                bool(getattr(lane, 'in_circle_fork_moment', False))
-            )
+            if ring_policy:
+                moment_rising = pass_seen
+            else:
+                moment_rising = self.moment_counter.update(
+                    bool(getattr(lane, 'in_circle_fork_moment', False))
+                )
             self._apply_in_moment_pass(moment_rising)
         elapsed = (
             0.0
@@ -2482,6 +2541,7 @@ class MainPlanner:
             and self.config.route_mode is RouteMode.IN
             and self.state is DrivingState.NORMAL
             and not track_entry
+            and not self._roundabout_complete
             and self.config.roundabout_entry_on_yellow
             and (
                 path_source is PathSource.YELLOW_CENTERLINE
@@ -2505,7 +2565,14 @@ class MainPlanner:
                 self._lock_fork_selection()
             self._set_state(DrivingState.FORK_TURN, now_sec)
 
-        if not frozen and self.state is DrivingState.ROUNDABOUT_CIRCLE:
+        if on_ring and not frozen:
+            if (pass_seen and self._in_fork_pass_count > self.config.in_keep_passes
+                    and elapsed >= self.config.min_lap_time_sec):
+                self._set_state(DrivingState.ROUNDABOUT_EXIT, now_sec)
+                self._entry.reset()
+            if self.state is DrivingState.ROUNDABOUT_EXIT:
+                arc, entry = self._track_ring_exit(lane, path_source, now_sec)
+        elif not frozen and self.state is DrivingState.ROUNDABOUT_CIRCLE:
             enough_time = elapsed >= self.config.min_lap_time_sec
             if self.config.in_exit_use_moment:
                 # Moment pass policy: need completed keep-pass then exit pass.
@@ -2558,6 +2625,20 @@ class MainPlanner:
             path_source = PathSource.STOP
             decision = 'red_signal_stop'
             pursuit = PursuitResult(False)
+        elif on_ring and arc is not None:
+            path_source = PathSource.WHITE_CENTERLINE if arc.white else PathSource.YELLOW_CENTERLINE
+            path_confidence = arc.confidence
+            path = arc.points
+            pursuit = self._pure_pursuit(path, dt_sec, fitted_arc=True)
+            decision = ('roundabout_exit_arc' if self.state is DrivingState.ROUNDABOUT_EXIT
+                        else 'roundabout_keep_arc')
+        elif on_ring and self.state is DrivingState.ROUNDABOUT_EXIT:
+            if entry.valid:
+                path_source = PathSource.YELLOW_CENTERLINE
+                path_confidence = entry.paired / max(1, len(entry.points))
+                path = entry.points
+            pursuit = self._pure_pursuit(path, dt_sec)
+            decision = 'roundabout_exit_paint' if entry.valid else 'roundabout_exit_lane'
         elif self.state is DrivingState.IN_ENTRY:
             path_source = PathSource.YELLOW_CENTERLINE if entry.valid else PathSource.NONE
             path_confidence = entry.paired / max(1, len(entry.points))
@@ -2683,6 +2764,8 @@ class MainPlanner:
         else:
             forkish = self._forkish_for_mask(lane)
             tracker = str(self.config.normal_tracker or 'pp').lower()
+            if self._roundabout_complete:
+                tracker = 'pp'
             # Circle: follow yellow/white paint path (PP/Stanley), not free-space COM.
             if self.state is DrivingState.ROUNDABOUT_CIRCLE:
                 ct = str(self.config.circle_tracker or 'pp').strip().lower()
@@ -2865,6 +2948,8 @@ class MainPlanner:
                 or k.startswith('stanley_')
                 or k.startswith('hybrid_')
             },
+            'ring_rows': arc.coverage if arc else 0,
+            'bar_range_m': bar_range,
             'entry_pairs': entry.paired,
             'entry_single': entry.single,
             'entry_gaps': entry.gaps,

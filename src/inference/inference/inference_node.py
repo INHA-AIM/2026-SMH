@@ -339,6 +339,8 @@ class InferenceNode(Node):
                 f"path={debug['path_source']} decision={debug['decision']} | "
                 f"steer={debug['steering']:+.3f} throttle={debug['throttle']:+.3f}"
             )
+        if debug.get('route', '').lower() == 'in':
+            msg.data += f" passes={debug.get('in_fork_pass_count', 0)} arc_rows={debug.get('ring_rows', 0)}"
         self.planner_debug_pub.publish(msg)
         self._last_planner_debug_publish_sec = now_sec
 

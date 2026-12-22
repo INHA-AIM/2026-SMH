@@ -146,6 +146,12 @@ roundabout:
   # only after the near boundaries have straightened and span the vehicle.
   entry_on_yellow: true
   track_entry: true
+  # Geometry is in ground-plane metres. Camera frames are the only input.
+  # Enabled in the sim overlay. Real-camera Replay can opt in explicitly.
+  track_ring: false
+  radius_m: 1.46
+  exit_radius_m: 0.965
+  arc_lookahead_m: 0.65
   defer_in_fork_geometry: true
   min_lap_time_sec: 5.0
   # lateral_rank: 0=left(exit), 1=right(keep circle) — moment pass policy §5.1.4
@@ -204,6 +210,8 @@ debug:
 profiles:
   # Gazebo OUT: road area COM cuts across the initial white/yellow split.
   sim:
+    roundabout:
+      track_ring: true
     tracker:
       out: pp
 
