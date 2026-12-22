@@ -121,3 +121,16 @@ def test_stop_requires_launch_to_exit(monkeypatch):
     assert publish.call_args.args[0] == [
         'gz', 'topic', '-p', '/gazebo/server/control', '-m', 'stop: true']
     launch.wait.assert_called_once()
+
+
+def test_stop_timeout_is_a_failure_even_after_a_successful_route(monkeypatch):
+    import subprocess
+    from unittest.mock import Mock
+    from tools.sim_probe import stop_server
+    launch = Mock()
+    launch.poll.return_value = None
+    publish = Mock(side_effect=subprocess.TimeoutExpired('gz topic', 15))
+    monkeypatch.setattr('subprocess.run', publish)
+    assert not stop_server(launch)
+    assert publish.call_args.kwargs['timeout'] == 15
+    launch.wait.assert_not_called()

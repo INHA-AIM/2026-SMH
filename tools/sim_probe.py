@@ -37,8 +37,10 @@ def stop_server(launch):
     if launch.poll() is not None:
         return False
     try:
+        # Under WSL memory pressure even the local gz client can take
+        # over five seconds. Bound both publication and teardown separately.
         subprocess.run(['gz', 'topic', '-p', '/gazebo/server/control', '-m', 'stop: true'],
-                       check=True, timeout=5, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                       check=True, timeout=15, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         launch.wait(timeout=15)
         return True
     except (OSError, subprocess.SubprocessError) as exc:
