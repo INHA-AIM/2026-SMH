@@ -1,5 +1,6 @@
 """Observe closed-loop Gazebo traffic in an isolated Docker network."""
 import argparse
+import csv
 import json
 import math
 import os
@@ -16,14 +17,16 @@ from control_msgs.msg import Control
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import CompressedImage
+from sensor_msgs.msg import CompressedImage, JointState
 from std_msgs.msg import String
 
 
 if __package__:
     from .route_check import RouteCheck
+    from .course_check import CourseCheck
 else:
     from route_check import RouteCheck
+    from course_check import CourseCheck
 
 
 def stop_server(launch):
@@ -60,6 +63,12 @@ def verify(timeout=100, seconds=0, failed=None, judge=None, capture=None):
 
     def observe(msg):
         nonlocal command, last_capture, start, elapsed, travelled, peak_distance
+        if isinstance(msg, JointState) and start is not None:
+            angles = dict(zip(msg.name, msg.position))
+            keys = ('front_left_steer_joint', 'front_right_steer_joint')
+            if all(k in angles and math.isfinite(angles[k]) for k in keys):
+                stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+                judge.joints.append((stamp-start, *(angles[k] for k in keys)))
         if isinstance(msg, Control):
             command = (msg.steering, msg.throttle)
         if isinstance(msg, CompressedImage) and len(msg.data):
@@ -110,6 +119,9 @@ def verify(timeout=100, seconds=0, failed=None, judge=None, capture=None):
     for topic, typ in [('/camera/image/compressed', CompressedImage), ('/control', Control),
                        ('/cmd_vel', Twist), ('/odom', Odometry), ('/debug/planner', String)]:
         node.create_subscription(typ, topic, observe, qos_profile_sensor_data)
+    if judge and judge.lap:
+        judge.joints = []
+        node.create_subscription(JointState, '/joint_states', observe, qos_profile_sensor_data)
     deadline = time.monotonic() + timeout
     passed = False
     try:
@@ -165,6 +177,7 @@ if __name__ == '__main__':
         sys.exit(0 if report['motion_ok'] else 1)
     parser = argparse.ArgumentParser()
     mission = parser.add_mutually_exclusive_group()
+    mission.add_argument('--verify-course', action='store_true')
     mission.add_argument('--verify-route', action='store_true')
     mission.add_argument('--verify-roundabout', action='store_true')
     parser.add_argument('--capture', action='store_true', help='save sampled simulator camera images')
@@ -180,15 +193,19 @@ if __name__ == '__main__':
     if args.seconds < 0:
         parser.error('--seconds must be non-negative')
     judge = capture = None
-    if args.verify_route or args.verify_roundabout:
-        args.seconds = args.seconds or (150 if args.verify_roundabout else 45)
+    if args.verify_route or args.verify_roundabout or args.verify_course:
+        args.seconds = args.seconds or (240 if args.verify_course else 150 if args.verify_roundabout else 45)
         try:
             overrides = dict(item.split(':=', 1) for item in args.launch_args)
             if len(overrides) != len(args.launch_args) or set(overrides) - {'route_mode', 'spawn_pose'}:
                 raise ValueError('Route verification accepts route_mode and spawn_pose only, once each')
-            judge = RouteCheck(overrides.get('route_mode', 'in'), overrides.get('spawn_pose', 'start'),
-                               roundabout=args.verify_roundabout, lateral_cm=args.lateral_cm,
-                               heading_deg=args.heading_deg)
+            route = overrides.get('route_mode', 'in')
+            spawn = overrides.get('spawn_pose', 'start')
+            offsets = dict(lateral_cm=args.lateral_cm, heading_deg=args.heading_deg)
+            if args.verify_course:
+                judge = CourseCheck(route, spawn, **offsets)
+            else:
+                judge = RouteCheck(route, spawn, roundabout=args.verify_roundabout, **offsets)
         except ValueError as exc:
             parser.error(str(exc))
         args.launch_args = judge.launch_args()
@@ -198,7 +215,7 @@ if __name__ == '__main__':
             capture.mkdir()
             capture.chmod(0o2770)
     elif args.capture or args.lateral_cm or args.heading_deg:
-        parser.error('Capture and pose offsets require --verify-route or --verify-roundabout')
+        parser.error('Capture and pose offsets require a route verification mode')
     options = (['view:=none', 'viz:=lane'] if args.gui else
                ['headless:=true', 'view:=none', 'viz:=off', 'use_lane_view:=false'])
     options.extend(args.launch_args)
@@ -224,6 +241,12 @@ if __name__ == '__main__':
         reader.join(timeout=3)
     complete_report(report, judge, gazebo.returncode, failed.is_set() or reader.is_alive())
     if judge:
+        if judge.lap:
+            report['joint_samples'] = len(judge.joints)
+            with (dest/'joints.csv').open('w', newline='') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(['sim_s', 'left_rad', 'right_rad'])
+                writer.writerows(judge.joints)
         judge.save(dest, report)
     print(json.dumps(report), flush=True)
     sys.exit(0 if report['passed'] else 1)

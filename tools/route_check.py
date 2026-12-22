@@ -70,6 +70,12 @@ class RouteCheck:
               or abs(math.remainder(yaw-self.origin[2], math.tau)) > math.radians(3)):
             self.error = 'unexpected_start'
 
+    def before_split(self, sample):
+        """The short gate-only check needs no map before the first gate."""
+
+    def after_split(self, prev, sample):
+        self.error = self.lap.observe(prev, sample, self.crossings)
+
     def observe(self, t, x, y, yaw, steering=0., throttle=0.):
         if self.done:
             return
@@ -89,8 +95,12 @@ class RouteCheck:
             self.error = 'discontinuous_odom'
             return
         if self.lap and len(self.crossings) >= len(self.gates):
-            self.error = self.lap.observe(prev, self.trace[-1], self.crossings)
+            self.after_split(prev, self.trace[-1])
             return
+        if not self.crossings:
+            self.before_split(self.trace[-1])
+            if self.error:
+                return
         for index, (line, centers) in enumerate(self.gates):
             if y < line <= b:
                 self.error = 'backwards'
@@ -134,6 +144,10 @@ class RouteCheck:
             for route, x in centers.items():
                 color = (60, 235, 50) if route == self.route else (10, 50, 240)
                 cv2.line(image, pixel(x-HALF_WIDTH, line), pixel(x+HALF_WIDTH, line), color, 4)
+        if report.get('course'):
+            for corridor in (self.approach, self.road):
+                reference = [pixel(*p) for p in corridor.points]
+                cv2.polylines(image, [np.int32(reference)], False, (140, 215, 60), 1)
         path = [pixel(x, y) for _, x, y, *_ in self.trace if math.isfinite(x) and math.isfinite(y)]
         if path:
             cv2.polylines(image, [np.int32(path)], False, (255, 140, 20), 3, cv2.LINE_AA)

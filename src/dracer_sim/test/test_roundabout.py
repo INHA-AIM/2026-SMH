@@ -170,3 +170,53 @@ def test_clearance_requires_and_replays_the_first_lap(tmp_path):
     summary.write_text(json.dumps(changed))
     with pytest.raises(ValueError, match='recorded events'):
         measure(tmp_path)
+
+
+def course_start():
+    from tools.course_check import CourseCheck
+    judge = CourseCheck('in', 'start')
+    judge.observe(0., *judge.origin)
+    assert not judge.done
+    for x, y in judge.approach.points[1:]:
+        _, a, b = judge.trace[-1][:3]
+        line(judge, x, y, math.atan2(y-b, x-a))
+    line(judge, -1.975, 0.)
+    ring(judge, range(1, 451))
+    leave(judge)
+    assert not judge.done and judge.phase == 'merge'
+    return judge
+
+
+def test_course_grid_is_armed_only_after_return_and_rear_axle():
+    judge = course_start()
+    assert 'exit' in judge.report()['events'] and 'finish' not in judge.report()['events']
+    for x, y in judge.road.points[1:]:
+        if y < -3.9 and x < 2.6:
+            break
+        _, a, b = judge.trace[-1][:3]
+        line(judge, x, y, math.atan2(y-b, x-a))
+    line(judge, 2.51, -3.929, math.pi)
+    assert not judge.done
+    line(judge, 2.47, -3.929, math.pi)
+    result = judge.report()
+    assert result['route_ok'] and result['quality_ok']
+    assert len(result['zones']) == 5
+    assert result['events']['finish'] > result['events']['exit']
+    assert result['mission_stops'] is False
+
+
+def test_course_shortcuts_and_wrong_direction():
+    from tools.course_check import CourseCheck
+    for mode, spawn in [('out', 'start'), ('in', 'inout_fork')]:
+        with pytest.raises(ValueError):
+            CourseCheck(mode, spawn)
+    judge = CourseCheck('in', 'start')
+    judge.observe(0., *judge.origin)
+    line(judge, 2., -3.6, math.pi)
+    assert judge.error == 'outside_split'
+    judge = course_start()
+    line(judge, .45, 3., -math.pi/2)
+    assert judge.error == 'wrong_direction'
+    judge = course_start()
+    line(judge, 1., 3.1, 0.)
+    assert judge.error == 'outside_merge'
