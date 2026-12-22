@@ -71,7 +71,9 @@ def records(bag):
                 yield ns, topic, deserialize_message(data, cls)
 
 
-def evaluate(bag, planner, dest, stride=1, limit=None, debug=False):
+def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0):
+    if not 0 <= offset < stride:
+        raise ValueError('Offset must be in [0, stride)')
     planner.capture_debug = debug
     env = environment()
     dest.mkdir(parents=True, exist_ok=False)
@@ -88,7 +90,7 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False):
                 controls += 1
                 continue
             index += 1
-            if (index-1) % stride:
+            if (index-1) % stride != offset:
                 continue
             frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
             if frame is None:
@@ -105,7 +107,9 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False):
                        step_ms=round(elapsed, 5), target_x_m=result.debug['target_x'],
                        confidence=result.debug['path_confidence'],
                        entry_pairs=result.debug['entry_pairs'], entry_single=result.debug['entry_single'],
-                       entry_gaps=result.debug['entry_gaps'], entry_aligned=int(result.debug['entry_aligned']))
+                       entry_gaps=result.debug['entry_gaps'], entry_aligned=int(result.debug['entry_aligned']),
+                       ring_rows=result.debug['ring_rows'], bar_range_m=result.debug['bar_range_m'],
+                       passes=result.debug['in_fork_pass_count'], pass_event=int(result.debug['moment_rising']))
             if video is not None:
                 video.write(render(frame, row, planner, result))
             if not rows:
@@ -118,8 +122,9 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False):
     if not rows:
         raise ValueError(f'No {CAMERA} messages in {bag}')
     env['onnx_session'] = detector._session is not None
-    summary = dict(session=bag.name, stride=stride, controls=controls,
+    summary = dict(session=bag.name, stride=stride, stride_offset=offset, controls=controls,
                    entry_tracking=planner.config.track_in_entry, debug_video=debug,
+                   ring_tracking=planner.config.track_ring,
                    states=Counter(r['state'] for r in rows),
                    isolated_led=planner.config.isolated_led, stop_on_red=planner.config.stop_on_red,
                    stop_on_aruco=planner.config.stop_on_aruco,
@@ -138,16 +143,25 @@ def main():
     parser.add_argument('--tracker', choices=['mask_p', 'pp', 'hybrid', 'stanley'])
     parser.add_argument('--tracking-only', action='store_true',
                         help='offline tracker comparison without mission stop gates')
+    parser.add_argument('--roundabout', action='store_true',
+                        help='evaluate the IN circle tracker offline, preserving the real camera profile')
     parser.add_argument('--debug', action='store_true', help='save camera, BEV, masks and target as debug.avi')
     parser.add_argument('--stride', type=int, default=1)
+    parser.add_argument('--stride-offset', type=int, default=0,
+                        help='first sampled camera frame in [0, stride)')
     parser.add_argument('--limit', type=int)
     args = parser.parse_args()
     if args.stride < 1 or (args.limit is not None and args.limit < 1):
         parser.error('stride and limit must be positive')
+    if not 0 <= args.stride_offset < args.stride:
+        parser.error('--stride-offset must be in [0, stride)')
     os.environ['SMH_VISION_PROFILE'] = 'real_car'
     bag = resolve_bag(args.session, BAGS)
     route = args.route or ROUTES.get(bag.name)
-    cfg = load_planner_config(ROOT/'config/main_planner.yaml', route_mode=route, profile='real')
+    cfg = load_planner_config(ROOT/'config/main_planner.yaml', route_mode=route, profile='real',
+                              replay_roundabout=args.roundabout)
+    if args.roundabout and not cfg.track_ring:
+        parser.error('--roundabout requires an IN route')
     if args.tracking_only:
         cfg = replace(cfg, require_green_to_start=False, stop_on_red=False, stop_on_aruco=False)
     if args.tracker:
@@ -155,7 +169,8 @@ def main():
     trim = float(yaml.safe_load((ROOT/'config/vehicle_config.yaml').read_text())['STEER_TRIM'])
     dest = ROOT / 'runs' / 'replay' / bag.name / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     cv2.setNumThreads(1)
-    evaluate(bag, MainPlanner(cfg, steer_trim=trim), dest, args.stride, args.limit, args.debug)
+    evaluate(bag, MainPlanner(cfg, steer_trim=trim), dest, args.stride, args.limit, args.debug,
+             offset=args.stride_offset)
 
 
 if __name__ == '__main__':

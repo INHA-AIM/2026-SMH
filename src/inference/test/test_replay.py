@@ -142,3 +142,49 @@ def test_junction_labels_and_incomplete_runs(tmp_path):
     assert metrics['turn_frames'] == metrics['yellow_turn'] == 115
     with pytest.raises(ValueError, match='stride'):
         split_metrics(tmp_path, dict(info, stride=3))
+
+
+def test_roundabout_scoring_requires_two_ordered_passes_and_the_exit(tmp_path):
+    from compare_replays import roundabout_metrics
+    info = dict(session='bag_20260715_230316', route='in', stride=1, trim=.1)
+    rows = [dict(frame=i, stamp_ns=i*33000000, path='yellow_centerline',
+                 state='roundabout_circle' if i < 1085 else 'roundabout_exit',
+                 steering=.1, target_y_m=.02, fork=0, step_ms=1, light='unknown',
+                 turn='unknown', passes=int(i >= 631) + int(i >= 1085),
+                 pass_event=int(i in (631, 1085)), ring_rows=20)
+            for i in range(1225)]
+
+    def score():
+        with (tmp_path/'predicted.csv').open('w') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        return roundabout_metrics(tmp_path, info)
+
+    result = score()
+    assert result['frames'] == result['arc_frames'] == 695
+    assert result['pass_frames'] == [631, 1085] and result['matched_passes']
+    assert result['exit_frame'] == 1085
+    rows[412]['pass_event'] = 1
+    assert not score()['matched_passes']
+    rows[412]['pass_event'] = 0
+    rows[1085]['state'] = 'roundabout_circle'
+    assert not score()['matched_passes']
+    rows.pop()
+    with pytest.raises(ValueError, match='Incomplete'):
+        score()
+    with pytest.raises(ValueError, match='stride'):
+        roundabout_metrics(tmp_path, dict(info, stride=3))
+
+
+def test_stride_offsets_keep_absolute_frame_numbers_and_camera_timestamps(tmp_path):
+    bag = bag_fixture(tmp_path, False)
+    planner = MainPlanner(load_planner_config(route_mode='in', profile='real'))
+    dest = tmp_path/'phase1'
+    replay.evaluate(bag, planner, dest, stride=2, offset=1)
+    with (dest/'predicted.csv').open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [(r['frame'], r['stamp_ns']) for r in rows] == [('1', '1750000000')]
+    assert json.loads((dest/'summary.json').read_text())['stride_offset'] == 1
+    with pytest.raises(ValueError, match='Offset'):
+        replay.evaluate(bag, planner, tmp_path/'bad', stride=2, offset=2)

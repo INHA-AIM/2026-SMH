@@ -61,7 +61,11 @@ def render(frame, row, planner, result):
     label(12, 269, row['decision'])
     label(12, 295, row['path'])
     label(12, 334, f"Steer {row['steering']:+.3f}    throttle {row['throttle']:.3f}    target y {row['target_y_m']:+.3f} m")
-    label(12, 361, f"IN paired / single rows {row['entry_pairs']} / {row['entry_single']}    gaps {row['entry_gaps']}    aligned {row['entry_aligned']}")
+    if row['state'].startswith('roundabout'):
+        bar = '-' if row['bar_range_m'] is None else f"{row['bar_range_m']:.2f} m"
+        label(12, 361, f"Arc rows {row['ring_rows']}    Bar {bar}    Passes {row['passes']}")
+    else:
+        label(12, 361, f"IN paired / single rows {row['entry_pairs']} / {row['entry_single']}    gaps {row['entry_gaps']}    aligned {row['entry_aligned']}")
     label(682, 335, 'Centerline or mask reference', (130, 255, 45))
     label(682, 362, 'Target', (220, 100, 255))
     return panel
