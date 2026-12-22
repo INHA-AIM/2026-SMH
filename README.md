@@ -2,7 +2,7 @@
 
 ROS 2 Humble 기반의 D-Racer와 Gazebo Classic용 주행 코드다. PC에서는 Docker로 시뮬레이션과 실차 기록 분석을 하고, TOPST D3-G에서는 네이티브 환경으로 실행한다. 개발 기준은 통합 브랜치다. 대회 당시 설정과 결과는 [문서 목차](docs/README.md)에 남아 있다.
 
-[설치와 새 PC 복구](docs/setup.md) · [검증 결과와 한계](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
+[설치와 새 PC 복구](docs/setup.md) · [IN 진입 시험](docs/entry-validation.md) · [통합 검증 이력](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
 
 ## PC에서 실행
 
@@ -26,12 +26,28 @@ Linux 또는 WSL에서 Git, Python 3, Docker BuildKit을 준비하고 이 저장
 
 `--seconds`는 첫 전진 명령 이후 관찰할 최소 시뮬레이션 시간이다. 검증 기준은 카메라 영상과 유효한 플래너 경로, 전진 제어와 속도 명령, 출발점에서 1m 초과 이동, 단일 제어 발행자다. [출발 위치 목록](src/dracer_sim/config/spawn_poses.yaml)에서 다른 지점을 선택할 수 있다.
 
+### 첫 IN·OUT 분기 검사
+
+```bash
+./run.sh sim --headless --verify-route --seconds 45 route_mode:=in
+./run.sh sim --headless --verify-route --seconds 30 route_mode:=in spawn_pose:=inout_fork
+./run.sh sim --headless --verify-route --seconds 45 route_mode:=out
+```
+
+`--verify-route`는 첫 전진 후 지정한 시뮬레이션 시간 안에 두 기준선을 올바른 방향과 순서로 통과하면 종료한다. 기본 제한은 45초다. 출발 위치는 `start`와 `inout_fork`를 지원한다. 다른 경로 진입, 시간 초과, 노드 오류와 종료 실패는 비정상 종료 코드로 알린다. 마지막 기준선은 IN의 `in_roundabout_entry` 출발 위치와 같은 높이다. 원형 차로에 합류하기 전 시험이 끝난다.
+
+`runs/sim/<실행별 폴더>/`의 `trajectory.png`에서 파란 궤적과 초록색 목표선, 빨간색 반대 코스 기준선을 확인한다. `trajectory.csv`에는 위치와 최근 명령, `summary.json`에는 상태 전환, 통과 오차와 종료 결과가 있다. `--seconds 45` 다음에 `--capture`를 붙이면 카메라 JPEG도 시뮬레이션 시간 기준 0.2초 이상 간격으로 저장한다. 지도와 위치 정보는 판정기만 사용한다.
+
+자동 검증은 결과를 수집한 뒤 격리된 Gazebo 서버에 종료를 요청한다. 서버가 종료되면 ROS 노드를 정리한다. `route_ok`는 기준선 통과, `server_stop_ok`는 종료 요청과 대기 완료, `shutdown_ok`는 자식 프로세스를 포함한 정상 종료 여부다. 전체 성공 여부는 `passed`와 명령 종료 코드로 확인한다.
+
 ## 실차 기록 재생
 
 기본 경로는 저장소와 같은 부모 아래의 `data/bags/`다. 별칭은 `sessions.csv`의 `course` 열을 사용한다. `in`, `out`, `in_cam`, `out_cam`, `sign_left`, `sign_right`를 지원한다. 별칭 파일 없이도 Humble SQLite3 bag 디렉터리를 직접 지정할 수 있다.
 
 ```bash
 ./run.sh replay out_cam
+./run.sh replay in_cam --debug
+./run.sh replay in_cam --tracking-only --debug
 ./run.sh replay bag_auto_20260716_004154
 ./run.sh replay ../data/bags/bag_20260715_211840 --limit 100
 SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
@@ -43,6 +59,14 @@ SMH_DATA=/mnt/records/data ./run.sh replay in_cam --stride 3
 - `--tracking-only`는 오프라인 추종 비교에서만 출발·적색·ArUco 정지 조건을 끈다. `--tracker mask_p|pp|hybrid|stanley`는 일반 구간만 바꾼다. 실차 옵션에 두 기능이 없다.
 - 결과는 `runs/replay/<세션>/<실행시각>/` 아래에 쌓인다. `predicted.csv`는 플래너 출력, `recorded.csv`는 원본 제어, `summary.json`은 통계·라이브러리 버전·설정 및 모델 해시를 담는다. 원본 제어가 없으면 헤더만 남는다. `--limit`을 쓰면 마지막 처리 영상까지 읽는다.
 - SQLite를 읽기 전용으로 열고 카메라와 참조용 제어만 역직렬화한다. ROS 노드나 통신을 시작하지 않는다. 조이스틱 입력은 무시한다. PC에서는 선택한 bag 한 개를 읽기 전용으로 마운트하고 네트워크를 끈다.
+
+`--debug`는 같은 추론에서 얻은 화면을 `debug.avi`로 저장한다. 왼쪽은 카메라와 판단 상태, 가운데는 조감도(BEV), 오른쪽은 차선·도로 마스크와 녹색 경로, 자홍색 목표점이다. 마스크 추종 중에는 녹색 선이 참고 중심선이다. 영상은 MJPEG 고정 프레임률 미리보기이며 정확한 시각은 CSV의 `stamp_ns`를 사용한다. 진단 영상은 현장 인물과 장소가 포함될 수 있어 로컬에 보관한다.
+
+같은 세션을 전체 프레임으로 두 번 실행한 뒤 출력된 경로를 사용해 [첫 분기 구간](docs/entry-windows.csv)만 비교할 수 있다. 통합 저장소에서 Python 3과 NumPy가 필요하다.
+
+```bash
+python3 tools/compare_replays.py --split "$baseline_dir" "$candidate_dir"
+```
 
 ## D3-G 보드
 
