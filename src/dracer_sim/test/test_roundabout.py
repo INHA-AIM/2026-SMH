@@ -1,9 +1,12 @@
 """The mission judge uses only odometry, never planner states or elapsed lap time."""
+import csv
+import json
 import math
 
 import pytest
 
 from tools.route_check import RouteCheck
+from tools.roundabout_clearance import base_dimensions, margins, measure
 
 
 def line(judge, x, y, yaw=math.pi/2):
@@ -131,3 +134,39 @@ def test_wrong_side_approach_and_unfinished_exit_are_failures():
     ring(judge, range(1, 451))
     assert judge.report()['reason'] == 'timeout'
     assert 'lap' in judge.report()['events'] and not judge.report()['route_ok']
+
+
+def test_limo_box_uses_the_closest_edge_and_farthest_corner():
+    size = base_dimensions()
+    assert size == (.19, .31)
+    gap = margins(-1.975, 0., math.pi/2, *size)
+    assert gap == pytest.approx((.020, 1.635 - math.hypot(1.615, .095)))
+    assert margins(-.515, 1.46, 0., *size) == pytest.approx(gap)
+    # A reference point just 3 cm outside the centreline still passes
+    # the position check but the outer edge of the box is over the line.
+    assert margins(-.515, 1.49, 0., *size)[1] < 0.
+    assert margins(-.515, 1.43, 0., *size)[0] < 0.
+
+
+def test_clearance_requires_and_replays_the_first_lap(tmp_path):
+    judge = enter()
+    summary = tmp_path/'summary.json'
+    summary.write_text(json.dumps(judge.report()))
+    with pytest.raises(ValueError, match='first lap'):
+        measure(tmp_path)
+    ring(judge, range(1, 451))
+    leave(judge)
+    summary.write_text(json.dumps(judge.report()))
+    with (tmp_path/'trajectory.csv').open('w') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['sim_s', 'x_m', 'y_m', 'yaw_rad', 'steering', 'throttle'])
+        writer.writerows(judge.trace)
+    result = measure(tmp_path)
+    assert result['outside_samples'] == 0
+    assert result['min_inner_m'] == pytest.approx(.020)
+    assert result['min_outer_m'] == pytest.approx(.017208, abs=.00001)
+    changed = judge.report()
+    changed['events']['lap'] += 1.
+    summary.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match='recorded events'):
+        measure(tmp_path)
