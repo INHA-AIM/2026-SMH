@@ -58,7 +58,12 @@ def measure(directory):
     with (directory/'trajectory.csv').open(newline='') as stream:
         for row in csv.DictReader(stream):
             check.observe(*(float(row[k]) for k in ('sim_s', 'x_m', 'y_m', 'yaw_rad')))
-    if check.lap.events != report['events'] or check.report()['route_ok'] != report['route_ok']:
+    expected = report['events']
+    if report.get('course'):
+        expected = {k: expected[k] for k in ('join', 'lap', 'leave') if k in expected}
+        if 'exit' in report['events']:
+            expected['finish'] = report['events']['exit']
+    if check.lap.events != expected or check.report()['route_ok'] != ('finish' in expected):
         raise ValueError('Trajectory does not reproduce the recorded events')
     length, width = base_dimensions()
     times = check.lap.events
