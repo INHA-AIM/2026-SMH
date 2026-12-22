@@ -352,10 +352,10 @@ def test_hybrid_forkish_uses_pp_only():
         SimpleNamespace(fork_active=True, branches=(object(), object()))
     )
     lane = SimpleNamespace(fork_active=True, branches=(object(), object()))
-    out = planner._track_normal_path(
+    out, _, _ = planner._track_normal_path(
         lane,
         np.array([[0.5, 0.0], [1.0, 0.0], [1.5, 0.0]], dtype=np.float32),
-        0.1,
+        0.1, PathSource.WHITE_CENTERLINE,
     )
     # Fork → PP path (may be invalid if min_points unmet after frame shift; just ensure no crash)
     assert out is not None
@@ -1295,7 +1295,7 @@ def test_stanley_fork_force_uses_pp_path():
         [[0.3, 0.0], [0.6, 0.0], [0.9, 0.0], [1.2, 0.0], [1.5, 0.0]],
         dtype=np.float32,
     )
-    out = planner._track_normal_path(lane, path, 0.1)
+    out, _, _ = planner._track_normal_path(lane, path, 0.1, PathSource.WHITE_CENTERLINE)
     assert out.valid
     # Fork guard must not call stanley (no stanley_* debug from this path).
     assert 'stanley_cte_m' not in (planner._last_mask_debug or {})
@@ -1408,7 +1408,7 @@ def test_mask_occlusion_hold_before_pp_fallback():
             'branches': (),
         },
     )()
-    out = planner._track_normal_path(lane_empty, path, 0.1)
+    out, _, _ = planner._track_normal_path(lane_empty, path, 0.1, PathSource.NONE)
     assert out.valid
     assert planner._last_mask_debug.get('mask_occlusion_hold') is True
     assert abs(float(out.steering) - seed_steer) < 0.25

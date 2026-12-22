@@ -17,7 +17,7 @@ import yaml
 from inference.modules import aruco_detection, lane_detection, traffic_sign
 from inference.modules.perception.entry import EMPTY, EntryTracker
 from inference.modules.perception.ring import RingTracker
-from inference.modules.perception.return_lane import white_path
+from inference.modules.perception.return_lane import ReturnLane
 from inference.types import (
     ControlCommand,
     DrivingState,
@@ -594,9 +594,7 @@ class MainPlanner:
         self._roundabout_started_at: float | None = None
         self._entry = EntryTracker()
         self._ring = RingTracker()
-        self._roundabout_complete = False
-        self._return_paired = False
-        self._white_frames = 0
+        self._return_lane = ReturnLane()
         self.capture_debug = False
         self.lane_debug = None
         self.debug_path = EMPTY.points
@@ -656,7 +654,7 @@ class MainPlanner:
         if state == DrivingState.ROUNDABOUT_CIRCLE:
             self._roundabout_started_at = now_sec
             self._ring = RingTracker()
-            self._white_frames = 0
+            self._return_lane.interrupt()
             self.branch_counter.reset()
             self.crossing_counter.reset()
             self.moment_counter.reset()
@@ -809,13 +807,11 @@ class MainPlanner:
                                    sparse_interval=sparse_interval)
         if arc is not None:
             self._entry.reset()
-            self._white_frames = 0
+            self._return_lane.interrupt()
             return arc, EMPTY
         entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m)
         white = not entry.valid and path_source is PathSource.WHITE_CENTERLINE
-        self._white_frames = self._white_frames + 1 if white else 0
-        if self._white_frames >= 3:
-            self._roundabout_complete = True
+        if self._return_lane.confirm(white):
             self._fork_selected_rank = None
             self._fork_locked_turn = self.desired_turn = TurnSign.UNKNOWN
             self._fork_selection_reason = 'none'
@@ -940,7 +936,7 @@ class MainPlanner:
         )
 
         if (self.config.route_mode is RouteMode.OUT or not self.config.prefer_yellow
-                or self._roundabout_complete):
+                or self._return_lane.complete):
             # OUT and the road beyond the IN merge use the white lane.
             if white_valid:
                 return (
@@ -2077,25 +2073,46 @@ class MainPlanner:
         return 'hard', True
 
     def _track_normal_path(
-        self,
-        lane: Any,
-        color_path: np.ndarray,
-        dt_sec: float,
-    ) -> PursuitResult:
+        self, lane: Any, color_path: np.ndarray, dt_sec: float, path_source: PathSource,
+    ) -> tuple[PursuitResult, PathSource, str]:
+        """Dispatch lane trackers without changing the selected mission or branch."""
+        circle = self.state is DrivingState.ROUNDABOUT_CIRCLE
+        prefix = 'roundabout_circle' if circle else 'normal'
         tracker = str(self.config.normal_tracker or 'pp').lower()
-        if tracker == 'hybrid':
+        if circle and self.config.circle_tracker in ('pp', 'mask_p', 'stanley', 'hybrid'):
+            tracker = self.config.circle_tracker
+        if tracker in ('hybrid', 'mask_p', 'stanley') and (
+                circle or self.state is DrivingState.NORMAL):
             if self._forkish_for_mask(lane):
-                return self._pure_pursuit(color_path, dt_sec)
-            return self._hybrid_pursuit(lane, color_path, dt_sec)
-        if tracker == 'mask_p':
-            if self._forkish_for_mask(lane):
-                return self._pure_pursuit(color_path, dt_sec)
-            return self._mask_com_pursuit(lane, dt_sec, color_path=color_path)
-        if tracker == 'stanley':
-            if self._forkish_for_mask(lane):
-                return self._pure_pursuit(color_path, dt_sec)
-            return self._stanley_pursuit(color_path, dt_sec)
-        return self._pure_pursuit(color_path, dt_sec)
+                return self._pure_pursuit(color_path, dt_sec), path_source, prefix+'_mask_fork_pp'
+            self._last_mask_debug = {}
+            if tracker == 'hybrid':
+                pursuit = self._hybrid_pursuit(lane, color_path, dt_sec)
+                if pursuit.valid:
+                    if self._last_mask_debug.get('hybrid_w', 0.) >= .5 or path_source is PathSource.NONE:
+                        path_source = PathSource.MASK_DRIVABLE
+                    return pursuit, path_source, prefix+'_hybrid'
+            elif tracker == 'stanley':
+                pursuit = self._stanley_pursuit(color_path, dt_sec)
+                if pursuit.valid:
+                    return pursuit, path_source, prefix+'_stanley'
+            else:
+                tracker = 'mask'
+                pursuit = self._mask_com_pursuit(lane, dt_sec, color_path=color_path)
+                if pursuit.valid:
+                    if self._last_mask_debug.get('mask_occlusion_hold'):
+                        return pursuit, PathSource.HOLD_PREVIOUS, prefix+'_mask_occlusion_hold'
+                    return pursuit, PathSource.MASK_DRIVABLE, (
+                        'roundabout_circle_mask' if circle else 'normal_mask_follow')
+            decision = f'{prefix}_{tracker}_fallback_pp'
+        elif circle:
+            paint = path_source in (PathSource.YELLOW_CENTERLINE, PathSource.WHITE_CENTERLINE)
+            decision = 'roundabout_circle_lane_pp' if paint else 'roundabout_circle'
+        elif self.state is DrivingState.ROUNDABOUT_EXIT_READY:
+            decision = 'roundabout_exit_wait_branch'
+        else:
+            decision = 'normal_lane_follow'
+        return self._pure_pursuit(color_path, dt_sec), path_source, decision
 
     @staticmethod
     def _smoothstep(x: float, lo: float, hi: float) -> float:
@@ -2285,7 +2302,7 @@ class MainPlanner:
             DrivingState.ROUNDABOUT_EXIT_READY,
             DrivingState.ROUNDABOUT_EXIT,
         )
-        if in_roundabout or self._roundabout_complete:
+        if in_roundabout or self._return_lane.complete:
             desired_lookahead = self.config.roundabout_lookahead_m
             curve_ratio = float(
                 np.clip(
@@ -2315,17 +2332,17 @@ class MainPlanner:
         # Pure pursuit already accounts for that curvature.
         if fitted_arc:
             heading_steering = 0.
-        elif self._roundabout_complete and self._return_paired:
+        elif self._return_lane.complete and self._return_lane.paired:
             heading_steering *= .4
         raw = pp_steering + heading_steering + cte_steering
         dead = float(self.config.steer_command_deadband)
         if dead > 0.0 and abs(raw) < dead:
             raw = 0.0
         dt = self.config.nominal_control_dt_sec if dt_sec is None else max(0.0, dt_sec)
-        if self._roundabout_complete and apply_rate_limit:
+        if self._return_lane.complete and apply_rate_limit:
             # Filter only fresh, valid white-road steering. At sparse frame
             # rates exp(-dt/tau) vanishes, leaving the current observation.
-            raw += math.exp(-dt/.06) * (self._steering-raw)
+            raw = self._return_lane.smooth(raw, self._steering, dt)
         if apply_rate_limit:
             self._apply_rate_limited_steering(raw, dt)
             steered = self._steering
@@ -2442,7 +2459,7 @@ class MainPlanner:
             active_rank = int(self._fork_selected_rank)
         # Course contract: Out → white-only forks; In → yellow-first.
         prefer_yellow = (
-            bool(self.config.prefer_yellow) and not self._roundabout_complete
+            bool(self.config.prefer_yellow) and not self._return_lane.complete
             if self.config.route_mode is RouteMode.IN
             else False
         )
@@ -2503,14 +2520,14 @@ class MainPlanner:
         pass_seen = False
         on_ring = ring_policy and self.state in (
             DrivingState.ROUNDABOUT_CIRCLE, DrivingState.ROUNDABOUT_EXIT)
-        if track_entry or self.capture_debug or on_ring or self._roundabout_complete:
+        if track_entry or self.capture_debug or on_ring or self._return_lane.complete:
             lane, self.lane_debug = lane_detection.detect_with_debug(frame, **lane_options)
         else:
             lane = lane_detection.detect(frame, **lane_options)
         if frozen:
             self._entry.reset()
             self._ring.marker.interrupt()
-            self._white_frames = 0
+            self._return_lane.interrupt()
         elif on_ring and self.state is DrivingState.ROUNDABOUT_CIRCLE:
             arc, bar_range, pass_seen = self._ring.update(
                 self.lane_debug, lane, self.config, now_sec, sparse=sparse)
@@ -2556,7 +2573,7 @@ class MainPlanner:
             and self.config.route_mode is RouteMode.IN
             and self.state is DrivingState.NORMAL
             and not track_entry
-            and not self._roundabout_complete
+            and not self._return_lane.complete
             and self.config.roundabout_entry_on_yellow
             and (
                 path_source is PathSource.YELLOW_CENTERLINE
@@ -2655,14 +2672,14 @@ class MainPlanner:
                 path = entry.points
             pursuit = self._pure_pursuit(path, dt_sec)
             decision = 'roundabout_exit_paint' if entry.valid else 'roundabout_exit_lane'
-        elif self._roundabout_complete:
-            paint = white_path(self.lane_debug, lane, self.config.track_half_width_m,
-                               missing=path_source is PathSource.NONE)
+        elif self._return_lane.complete:
+            paint = self._return_lane.observe(
+                self.lane_debug, lane, self.config.track_half_width_m,
+                missing=path_source is PathSource.NONE)
             if paint.valid:
                 path = paint.points
                 path_source = PathSource.WHITE_CENTERLINE
                 path_confidence = paint.paired / len(path)
-                self._return_paired = True
             pursuit = self._pure_pursuit(path, dt_sec)
             decision = 'return_paint' if paint.valid else 'return_white'
         elif self.state is DrivingState.IN_ENTRY:
@@ -2788,134 +2805,8 @@ class MainPlanner:
             if self._fork_absent_frames >= self.config.fork_exit_off_frames:
                 self._set_state(DrivingState.NORMAL, now_sec)
         else:
-            forkish = self._forkish_for_mask(lane)
-            tracker = str(self.config.normal_tracker or 'pp').lower()
-            # Circle: follow yellow/white paint path (PP/Stanley), not free-space COM.
-            if self.state is DrivingState.ROUNDABOUT_CIRCLE:
-                ct = str(self.config.circle_tracker or 'pp').strip().lower()
-                if ct in ('pp', 'stanley', 'mask_p', 'hybrid'):
-                    tracker = ct
-            use_mask = (
-                tracker == 'mask_p'
-                and self.state
-                in (DrivingState.NORMAL, DrivingState.ROUNDABOUT_CIRCLE)
-                and not forkish
-            )
-            use_stanley = (
-                tracker == 'stanley'
-                and self.state
-                in (DrivingState.NORMAL, DrivingState.ROUNDABOUT_CIRCLE)
-                and not forkish
-            )
-            use_hybrid = (
-                tracker == 'hybrid'
-                and self.state
-                in (DrivingState.NORMAL, DrivingState.ROUNDABOUT_CIRCLE)
-                and not forkish
-            )
-            if use_hybrid:
-                self._last_mask_debug = {}
-                pursuit = self._hybrid_pursuit(lane, color_path, dt_sec)
-                if pursuit.valid:
-                    w = float(
-                        (getattr(self, '_last_mask_debug', {}) or {}).get(
-                            'hybrid_w', 0.0
-                        )
-                    )
-                    path_source = (
-                        PathSource.MASK_DRIVABLE
-                        if w >= 0.5 or path_source is PathSource.NONE
-                        else path_source
-                    )
-                    decision = (
-                        'roundabout_circle_hybrid'
-                        if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                        else 'normal_hybrid'
-                    )
-                else:
-                    pursuit = self._pure_pursuit(color_path, dt_sec)
-                    decision = (
-                        'roundabout_circle_hybrid_fallback_pp'
-                        if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                        else 'normal_hybrid_fallback_pp'
-                    )
-            elif use_stanley:
-                self._last_mask_debug = {}
-                pursuit = self._stanley_pursuit(color_path, dt_sec)
-                if pursuit.valid:
-                    decision = (
-                        'roundabout_circle_stanley'
-                        if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                        else 'normal_stanley'
-                    )
-                else:
-                    pursuit = self._pure_pursuit(color_path, dt_sec)
-                    decision = (
-                        'roundabout_circle_stanley_fallback_pp'
-                        if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                        else 'normal_stanley_fallback_pp'
-                    )
-            elif use_mask:
-                self._last_mask_debug = {}
-                pursuit = self._mask_com_pursuit(
-                    lane, dt_sec, color_path=color_path
-                )
-                if pursuit.valid:
-                    holding = bool(
-                        (self._last_mask_debug or {}).get('mask_occlusion_hold')
-                    )
-                    in_circle = self.state is DrivingState.ROUNDABOUT_CIRCLE
-                    if holding:
-                        path_source = PathSource.HOLD_PREVIOUS
-                        decision = (
-                            'roundabout_circle_mask_occlusion_hold'
-                            if in_circle
-                            else 'normal_mask_occlusion_hold'
-                        )
-                    else:
-                        path_source = PathSource.MASK_DRIVABLE
-                        decision = (
-                            'roundabout_circle_mask'
-                            if in_circle
-                            else 'normal_mask_follow'
-                        )
-                else:
-                    pursuit = self._pure_pursuit(color_path, dt_sec)
-                    decision = (
-                        'roundabout_circle_mask_fallback_pp'
-                        if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                        else 'normal_mask_fallback_pp'
-                    )
-            elif (
-                tracker in ('mask_p', 'hybrid', 'stanley')
-                and forkish
-                and self.state
-                in (DrivingState.NORMAL, DrivingState.ROUNDABOUT_CIRCLE)
-            ):
-                # Keep color path_source so logs show fork guard, not mask COM.
-                pursuit = self._pure_pursuit(color_path, dt_sec)
-                decision = (
-                    'roundabout_circle_mask_fork_pp'
-                    if self.state is DrivingState.ROUNDABOUT_CIRCLE
-                    else 'normal_mask_fork_pp'
-                )
-            else:
-                pursuit = self._pure_pursuit(color_path, dt_sec)
-                if self.state is DrivingState.ROUNDABOUT_CIRCLE:
-                    # Paint centerline PP (yellow IN / white fallback).
-                    decision = (
-                        'roundabout_circle_lane_pp'
-                        if path_source
-                        in (
-                            PathSource.YELLOW_CENTERLINE,
-                            PathSource.WHITE_CENTERLINE,
-                        )
-                        else 'roundabout_circle'
-                    )
-                elif self.state is DrivingState.ROUNDABOUT_EXIT_READY:
-                    decision = 'roundabout_exit_wait_branch'
-                else:
-                    decision = 'normal_lane_follow'
+            pursuit, path_source, decision = self._track_normal_path(
+                lane, color_path, dt_sec, path_source)
 
         if pursuit.valid and path_source is not PathSource.STOP:
             self._path_lost_frames = 0

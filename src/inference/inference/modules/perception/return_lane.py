@@ -1,4 +1,7 @@
 """White road after the IN exit. All distances use the current camera frame."""
+from dataclasses import dataclass
+import math
+
 import cv2
 
 from .entry import EMPTY, paint_path
@@ -22,3 +25,29 @@ def white_path(debug, lane, half_width, *, missing):
             if candidate.paired > best.paired:
                 best = candidate
     return best if best.paired >= (8 if missing else 16) else EMPTY
+
+@dataclass
+class ReturnLane:
+    """Commit once to white. Interrupted confirmations never carry across a stop."""
+    white_frames: int = 0
+    complete: bool = False
+    paired: bool = False
+
+    def interrupt(self):
+        self.white_frames = 0
+
+    def confirm(self, white):
+        self.white_frames = self.white_frames + 1 if white else 0
+        if self.white_frames >= 3:
+            self.complete = True
+        return self.complete
+
+    def observe(self, debug, lane, half_width, *, missing):
+        paint = white_path(debug, lane, half_width, missing=missing)
+        # Until we see both sides, retain heading assistance for the sharp merge.
+        self.paired |= paint.valid
+        return paint
+
+    @staticmethod
+    def smooth(raw, previous, dt):
+        return raw + math.exp(-dt/.06) * (previous-raw)
