@@ -46,7 +46,7 @@ case "$cmd" in
       probe=()
       display=(headless:=true view:=none viz:=off use_lane_view:=false)
     fi
-    if [[ ${1:-} == --verify || ${1:-} == --verify-route ]]; then
+    if [[ ${1:-} == --verify || ${1:-} == --verify-route || ${1:-} == --verify-roundabout ]]; then
       if [[ $1 == --verify ]]; then shift; fi
       exec python3 tools/sim_probe.py "${probe[@]}" "$@"
     fi

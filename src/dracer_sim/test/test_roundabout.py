@@ -1,0 +1,133 @@
+"""The mission judge uses only odometry, never planner states or elapsed lap time."""
+import math
+
+import pytest
+
+from tools.route_check import RouteCheck
+
+
+def line(judge, x, y, yaw=math.pi/2):
+    t, a, b = judge.trace[-1][:3]
+    n = max(1, math.ceil(math.hypot(x-a, y-b)/.05))
+    for i in range(1, n+1):
+        judge.observe(t+i*.1, a+(x-a)*i/n, b+(y-b)*i/n, yaw)
+
+
+def enter(direct=True):
+    judge = RouteCheck('in', 'in_roundabout_entry' if direct else 'start', roundabout=True)
+    if direct:
+        judge.observe(0., -1.97, -2.15, math.pi/2)
+    else:
+        judge.observe(0., 2.6, -3.92, math.pi)
+        line(judge, -1.96, -3.1)
+    line(judge, -1.975, 0.)
+    return judge
+
+
+def ring(judge, degrees):
+    for degree in degrees:
+        a = math.radians(degree)
+        line(judge, -.515-1.46*math.cos(a), 1.46*math.sin(a), math.pi/2-a)
+
+
+def leave(judge):
+    for degree in range(2, 91, 2):
+        a = math.radians(degree)
+        line(judge, -.515+.965*math.sin(a), 2.425-.965*math.cos(a), a)
+    line(judge, .45, 3.1)
+
+
+@pytest.mark.parametrize('direct', (False, True))
+def test_lap_and_exit(direct):
+    judge = enter(direct)
+    ring(judge, range(1, 451))
+    assert not judge.done
+    leave(judge)
+    result = judge.report()
+    assert result['route_ok'] and result['exit_gates'] == 3
+    assert list(result['events']) == ['join', 'lap', 'leave', 'finish']
+    assert len(result['crossings']) == (3 if direct else 5)
+
+
+def test_first_exit_is_too_early_even_after_long_wait():
+    judge = enter()
+    ring(judge, range(1, 91))
+    judge.observe(500, -.515, 1.46, 0.)
+    leave(judge)
+    assert judge.error == 'early_exit' and not judge.report()['route_ok']
+
+
+def test_clockwise_lap_required_and_exit_mandatory():
+    judge = enter()
+    ring(judge, range(1, 361))
+    assert not judge.report()['route_ok']
+    ring(judge, range(359, 345, -1))
+    assert judge.error == 'backwards'
+    judge = enter()
+    ring(judge, range(1, 181))
+    line(judge, .1, 0, -math.pi/2)
+    assert judge.error == 'outside_ring'
+
+
+def test_roundabout_must_start_before_join():
+    with pytest.raises(ValueError):
+        RouteCheck('in', 'in_roundabout_exit', roundabout=True)
+    with pytest.raises(ValueError):
+        RouteCheck('out', 'start', roundabout=True)
+    judge = RouteCheck('in', 'in_roundabout_entry', roundabout=True)
+    judge.observe(0, 0, 0, 0)
+    assert judge.error == 'unexpected_start'
+
+
+@pytest.mark.parametrize('lateral,heading', [(float('nan'), 2), (-20, 0), (1, 90)])
+def test_invalid_offsets(lateral, heading):
+    with pytest.raises(ValueError):
+        RouteCheck('in', 'start', roundabout=True, lateral_cm=lateral, heading_deg=heading)
+
+
+def test_offset_is_relative_to_forward_and_checked_on_first_sample():
+    judge = RouteCheck('in', 'in_roundabout_entry', roundabout=True,
+                       lateral_cm=5, heading_deg=-5)
+    assert judge.origin == pytest.approx((-2.02, -2.15, math.radians(85)))
+    assert 'spawn_pose:=custom' in judge.launch_args()
+    judge.observe(0., -1.97, -2.15, math.pi/2)
+    assert judge.error == 'unexpected_start'
+    judge = RouteCheck('in', 'start', roundabout=True, lateral_cm=5, heading_deg=-5)
+    assert judge.origin == pytest.approx((2.6, -3.97, -math.pi-math.radians(5)))
+    judge.observe(0., 2.6, -3.97, math.radians(175))
+    assert not judge.error
+
+
+def test_exit_corridor_has_to_be_followed_between_gates():
+    judge = enter()
+    ring(judge, range(1, 451))
+    for degree in range(2, 91, 2):
+        a = math.radians(degree)
+        line(judge, -.515+.965*math.sin(a), 2.425-.965*math.cos(a), a)
+    line(judge, .45, 2.55)
+    assert judge.report()['exit_gates'] == 2
+    line(judge, .65, 2.85)
+    assert judge.error == 'outside_exit'
+
+
+def test_spawn_uses_first_odometry_even_if_the_camera_starts_late():
+    judge = RouteCheck('in', 'in_roundabout_entry', roundabout=True)
+    judge.check_start(*judge.origin)
+    judge.observe(0., -1.97, -2.10, math.pi/2)
+    assert not judge.error
+    assert judge.report()['start_pose'] == judge.origin
+    judge = RouteCheck('in', 'in_roundabout_entry', roundabout=True)
+    judge.check_start(*judge.origin)
+    judge.observe(0., -1.97, -1.95, math.pi/2)
+    assert judge.error == 'moved_before_start'
+
+
+def test_wrong_side_approach_and_unfinished_exit_are_failures():
+    judge = RouteCheck('in', 'in_roundabout_entry', roundabout=True)
+    judge.observe(0., *judge.origin)
+    line(judge, -1.75, -1.8)
+    assert judge.error == 'missed_entry'
+    judge = enter()
+    ring(judge, range(1, 451))
+    assert judge.report()['reason'] == 'timeout'
+    assert 'lap' in judge.report()['events'] and not judge.report()['route_ok']

@@ -83,10 +83,12 @@ def verify(timeout=100, seconds=0, failed=None, judge=None, capture=None):
             if start is not None:
                 elapsed = stamp - start
             pos = msg.pose.pose.position
-            if judge and start is not None:
+            if judge:
                 q = msg.pose.pose.orientation
                 yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
-                judge.observe(elapsed, pos.x, pos.y, yaw, *command)
+                judge.check_start(pos.x, pos.y, yaw)
+                if start is not None and elapsed <= seconds + 1e-9:
+                    judge.observe(elapsed, pos.x, pos.y, yaw, *command)
             if not poses or math.dist(poses[-1], (pos.x, pos.y)) > 0.005:
                 if poses:
                     travelled += math.dist(poses[-1], (pos.x, pos.y))
@@ -162,33 +164,41 @@ if __name__ == '__main__':
         print(json.dumps(report), flush=True)
         sys.exit(0 if report['motion_ok'] else 1)
     parser = argparse.ArgumentParser()
-    parser.add_argument('--verify-route', action='store_true')
+    mission = parser.add_mutually_exclusive_group()
+    mission.add_argument('--verify-route', action='store_true')
+    mission.add_argument('--verify-roundabout', action='store_true')
     parser.add_argument('--capture', action='store_true', help='save sampled simulator camera images')
     parser.add_argument('--gui', action='store_true')
-    parser.add_argument('--seconds', type=int, default=0, help='minimum motion observation or route deadline in simulation seconds')
+    parser.add_argument('--lateral-cm', type=float, default=0.,
+                        help='positive is left of spawn heading')
+    parser.add_argument('--heading-deg', type=float, default=0.,
+                        help='positive is counterclockwise')
+    parser.add_argument('--seconds', type=int, default=0,
+                        help='minimum motion observation or route deadline in simulation seconds')
     parser.add_argument('launch_args', nargs='*')
     args = parser.parse_args()
     if args.seconds < 0:
         parser.error('--seconds must be non-negative')
     judge = capture = None
-    if args.verify_route:
-        args.seconds = args.seconds or 45
+    if args.verify_route or args.verify_roundabout:
+        args.seconds = args.seconds or (150 if args.verify_roundabout else 45)
         try:
             overrides = dict(item.split(':=', 1) for item in args.launch_args)
             if len(overrides) != len(args.launch_args) or set(overrides) - {'route_mode', 'spawn_pose'}:
                 raise ValueError('Route verification accepts route_mode and spawn_pose only, once each')
-            judge = RouteCheck(overrides.get('route_mode', 'in'), overrides.get('spawn_pose', 'start'))
+            judge = RouteCheck(overrides.get('route_mode', 'in'), overrides.get('spawn_pose', 'start'),
+                               roundabout=args.verify_roundabout, lateral_cm=args.lateral_cm,
+                               heading_deg=args.heading_deg)
         except ValueError as exc:
             parser.error(str(exc))
-        if 'route_mode' not in overrides:
-            args.launch_args.append('route_mode:=in')
+        args.launch_args = judge.launch_args()
         dest = Path(os.environ['SMH_ROUTE_RESULT'])
         if args.capture:
             capture = dest/'camera'
             capture.mkdir()
             capture.chmod(0o2770)
-    elif args.capture:
-        parser.error('--capture requires --verify-route')
+    elif args.capture or args.lateral_cm or args.heading_deg:
+        parser.error('Capture and pose offsets require --verify-route or --verify-roundabout')
     options = (['view:=none', 'viz:=lane'] if args.gui else
                ['headless:=true', 'view:=none', 'viz:=off', 'use_lane_view:=false'])
     options.extend(args.launch_args)

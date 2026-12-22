@@ -5,7 +5,10 @@ usage() {
 ./run.sh build                         PC Docker 또는 D3-G 네이티브 빌드
 ./run.sh sim [--headless] [--verify [--seconds 30]] [route_mode:=out] [spawn_pose:=start]
 ./run.sh sim --headless --verify-route [--seconds 45] [--capture] [route_mode:=in] [spawn_pose:=inout_fork]
+./run.sh sim --headless --verify-roundabout [--seconds 150] [--capture] [spawn_pose:=in_roundabout_entry]
+  경로 검증 옵션 [--lateral-cm 5] [--heading-deg -5]  양수는 왼쪽 이동, 반시계 회전
 ./run.sh replay out_cam [--stride 3] [--limit 100] [--debug] [--route out]
+./run.sh replay in_cam --roundabout [--tracking-only] [--debug]
 ./run.sh replay ../data/bags/bag_auto_20260716_004154 [--tracking-only]
 ./run.sh real [--enable-motion] [--route in|out]   D3-G 전용, 기본 관찰
 ./run.sh test
@@ -86,8 +89,10 @@ if [[ $cmd == replay ]]; then
   set -- "$session" "$@"
 elif [[ $cmd == sim ]]; then
   options+=(--user nobody -e PYTHONDONTWRITEBYTECODE=1 -e ALSOFT_DRIVERS=null -e GAZEBO_MODEL_DATABASE_URI= -e LP_NUM_THREADS=4 -e LIBGL_ALWAYS_SOFTWARE=1 -e QT_X11_NO_MITSHM=1)
-  if [[ ${1:-} == --verify-route || ( ${1:-} == --headless && ${2:-} == --verify-route ) ]]; then
-    for f in tools/sim_probe.py tools/route_check.py src/dracer_sim/config/track_plane.yaml \
+  check=${1:-}
+  if [[ $check == --headless ]]; then check=${2:-}; fi
+  if [[ $check == --verify-route || $check == --verify-roundabout ]]; then
+    for f in tools/sim_probe.py tools/route_check.py src/dracer_sim/config/{track_plane,spawn_poses}.yaml \
              src/dracer_sim/models/track_plane/materials/textures/track_cw_real.png; do
       require_file "$repo/$f"
     done
