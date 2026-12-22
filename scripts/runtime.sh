@@ -24,7 +24,11 @@ case "$cmd" in
   test)
     export ROS_DOMAIN_ID=73 ROS_LOCALHOST_ONLY=1
     export PYTHONPATH="$PWD/src/dracer_sim:${PYTHONPATH:-}"
-    exec python3 -m pytest -q src/inference/test src/dracer_sim/test "$@"
+    tests=(src/inference/test src/dracer_sim/test)
+    # Launch tests need installed Gazebo packages. Keep the source-only
+    # bridge, odometry and replay checks available on the board.
+    if [[ $target == pc ]]; then tests+=(src/dracer_sim/test_gazebo); fi
+    exec python3 -m pytest -q "${tests[@]}" "$@"
     ;;
   replay)
     exec python3 tools/replay.py "$@"

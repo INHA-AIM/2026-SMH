@@ -1,4 +1,4 @@
-"""Exercise the installed Gazebo launch settings without spawning ROS processes."""
+"""Exercise the PC's installed Gazebo launch settings without spawning ROS processes."""
 from pathlib import Path
 import runpy
 from unittest.mock import Mock, patch
