@@ -127,19 +127,23 @@ def score_out_ego_fork_shape(ego_blob: np.ndarray) -> OutEgoForkShape:
     dual = np.zeros(h, np.uint8)
     seps = np.full(h, np.nan, np.float32)
 
-    for y in range(h):
-        segs = [(a, b) for a, b in row_segments(m[y]) if b - a + 1 >= 3]
-        if not segs:
-            continue
-        left, right = segs[0][0], segs[-1][1]
-        widths[y] = float(right - left + 1)
-        if len(segs) >= 2:
-            dual[y] = 1
-            top2 = sorted(segs, key=lambda t: t[1] - t[0] + 1, reverse=True)[:2]
-            top2 = sorted(top2, key=lambda t: t[0])
-            c0 = 0.5 * (top2[0][0] + top2[0][1])
-            c1 = 0.5 * (top2[1][0] + top2[1][1])
-            seps[y] = abs(c1 - c0)
+    # row_segments(gap=2) bridges exactly one missing pixel. Label all
+    # runs at once and only sort the rows that contain multiple candidates.
+    filled = m.copy()
+    filled[:, 1:-1] |= m[:, :-2] & m[:, 2:]
+    edges = np.diff(np.pad(filled.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows, starts = np.where(edges == 1)
+    _, ends = np.where(edges == -1)
+    keep = ends-starts >= 3
+    rows, starts, ends = rows[keep], starts[keep], ends[keep]
+    active, first, counts = np.unique(rows, return_index=True, return_counts=True)
+    widths[active] = ends[first+counts-1] - starts[first]
+    for y, i, count in zip(active[counts > 1], first[counts > 1], counts[counts > 1]):
+        dual[y] = 1
+        group = slice(i, i+count)
+        top = i + np.argsort(starts[group]-ends[group], kind='stable')[:2]
+        a, b = starts[top]+ends[top]
+        seps[y] = .5*abs(a-b)
 
     far = _band(h, *FAR)
     near = _band(h, *NEAR)

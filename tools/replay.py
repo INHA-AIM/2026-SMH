@@ -27,6 +27,7 @@ from inference.modules.direction_sign import detector
 from bag_paths import ROUTES, resolve_bag
 from replay_debug import debug_output
 from replay_metrics import summarize
+from replay_profile import profiling
 
 CAMERA = '/camera/image/compressed'
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,7 +72,7 @@ def records(bag):
                 yield ns, topic, deserialize_message(data, cls)
 
 
-def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0):
+def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0, profile=False):
     if not 0 <= offset < stride:
         raise ValueError('Offset must be in [0, stride)')
     planner.capture_debug = debug
@@ -79,7 +80,7 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
     dest.mkdir(parents=True, exist_ok=False)
     rows = []
     controls = index = 0
-    with (debug_output(dest, stride, debug) as capture,
+    with (profiling(profile) as timing, debug_output(dest, stride, debug) as capture,
           (dest/'recorded.csv').open('w', newline='') as ref,
           (dest/'predicted.csv').open('w', newline='') as out):
         reference = csv.writer(ref)
@@ -92,6 +93,8 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
             index += 1
             if (index-1) % stride != offset:
                 continue
+            if timing:
+                decode_start = time.perf_counter()
             frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
             if frame is None:
                 raise ValueError(f'Cannot decode frame {index} at {ns}')
@@ -110,6 +113,8 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
                        entry_gaps=result.debug['entry_gaps'], entry_aligned=int(result.debug['entry_aligned']),
                        ring_rows=result.debug['ring_rows'], bar_range_m=result.debug['bar_range_m'],
                        passes=result.debug['in_fork_pass_count'], pass_event=int(result.debug['moment_rising']))
+            if timing:
+                timing.record(row, (start-decode_start)*1000)
             if capture is not None:
                 capture(frame, row, planner, result)
             if not rows:
@@ -124,13 +129,15 @@ def evaluate(bag, planner, dest, stride=1, limit=None, debug=False, *, offset=0)
     env['onnx_session'] = detector._session is not None
     summary = dict(session=bag.name, stride=stride, stride_offset=offset, controls=controls,
                    entry_tracking=planner.config.track_in_entry, debug_video=debug,
-                   ring_tracking=planner.config.track_ring,
+                   ring_tracking=planner.config.track_ring, direction_enabled=not planner.config.track_ring,
                    states=Counter(r['state'] for r in rows),
                    isolated_led=planner.config.isolated_led, stop_on_red=planner.config.stop_on_red,
                    stop_on_aruco=planner.config.stop_on_aruco,
                    require_green=planner.config.require_green_to_start, trim=planner.steer_trim, environment=env,
                    route=planner.config.route_mode.value, tracker=planner.config.normal_tracker,
                    **summarize(rows, planner.steer_trim))
+    if timing:
+        summary['profile_p50_p95_ms'] = timing.save(dest)
     (dest/'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(os.path.relpath(dest, ROOT), json.dumps({k: v for k, v in summary.items()
                                              if k != 'environment'}), flush=True)
@@ -145,6 +152,7 @@ def main():
                         help='offline tracker comparison without mission stop gates')
     parser.add_argument('--roundabout', action='store_true',
                         help='evaluate the IN circle tracker offline, preserving the real camera profile')
+    parser.add_argument('--profile', action='store_true', help='write stage timings to profile.csv')
     parser.add_argument('--debug', action='store_true', help='save debug.avi and independent light_audit.csv')
     parser.add_argument('--stride', type=int, default=1)
     parser.add_argument('--stride-offset', type=int, default=0,
@@ -170,7 +178,7 @@ def main():
     dest = ROOT / 'runs' / 'replay' / bag.name / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     cv2.setNumThreads(1)
     evaluate(bag, MainPlanner(cfg, steer_trim=trim), dest, args.stride, args.limit, args.debug,
-             offset=args.stride_offset)
+             offset=args.stride_offset, profile=args.profile)
 
 
 if __name__ == '__main__':

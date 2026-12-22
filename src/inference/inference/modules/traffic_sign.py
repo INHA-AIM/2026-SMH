@@ -25,7 +25,7 @@ def _detect_turn_safely(frame: np.ndarray) -> TurnSign:
         return TurnSign.UNKNOWN
 
 
-def detect(frame: np.ndarray, *, isolated_led: bool = False) -> TrafficResult:
+def detect(frame: np.ndarray, *, isolated_led: bool = False, detect_direction: bool = True) -> TrafficResult:
     """
     Detect traffic light color and fork turn sign.
 
@@ -34,5 +34,5 @@ def detect(frame: np.ndarray, *, isolated_led: bool = False) -> TrafficResult:
     """
     return TrafficResult(
         signal=detect_led(frame) if isolated_led else detect_signal(frame),
-        turn=_detect_turn_safely(frame),
+        turn=_detect_turn_safely(frame) if detect_direction else TurnSign.UNKNOWN,
     )

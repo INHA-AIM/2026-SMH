@@ -90,34 +90,35 @@ def _band(h: int, lo: float, hi: float) -> tuple[int, int]:
     return int(h * lo), int(h * hi)
 
 
-def dual_run_stats(
-    mask: np.ndarray, a: int, b: int
-) -> tuple[float, float]:
-    """Return (dual_run_row_pct, median_left_right_mid_sep_px)."""
+def _run_counts(binary):
+    """Count row starts, including a run touching the left image edge."""
+    return binary[:, 0] + np.count_nonzero(binary[:, 1:] > binary[:, :-1], axis=1)
 
-    binary = _bin(mask)
-    if binary.size == 0:
+
+def dual_run_stats(mask: np.ndarray, a: int, b: int) -> tuple[float, float]:
+    """Return dual-run row percentage and median separation of the outer runs."""
+    region = _bin(mask)[a:b]
+    if not region.size:
         return 0.0, 0.0
-    dual = 0
-    seps: list[float] = []
-    n = max(b - a, 1)
-    for v in range(a, b):
-        rr = row_runs(binary[v])
-        if len(rr) >= 2:
-            dual += 1
-            mids = [(s + e) / 2.0 for s, e in rr]
-            seps.append(mids[-1] - mids[0])
-    return 100.0 * dual / n, float(np.median(seps)) if seps else 0.0
+    edges = np.diff(np.pad(region.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    starts = edges == 1
+    ends = edges == -1
+    dual = np.count_nonzero(starts, axis=1) >= 2
+    if not np.any(dual):
+        return 0.0, 0.0
+    # End indices are exclusive. The common half-pixel offset cancels.
+    left = starts.argmax(1) + ends.argmax(1)
+    right = 2*region.shape[1] - starts[:, ::-1].argmax(1) - ends[:, ::-1].argmax(1)
+    return (100.0*np.count_nonzero(dual)/len(region),
+            float(np.median((right-left)[dual])*.5))
 
 
 def median_span_px(mask: np.ndarray, a: int, b: int) -> float:
-    binary = _bin(mask)
-    spans: list[int] = []
-    for v in range(a, b):
-        xs = np.where(binary[v] > 0)[0]
-        if xs.size:
-            spans.append(int(xs.max() - xs.min()))
-    return float(np.median(spans)) if spans else 0.0
+    region = _bin(mask)[a:b]
+    if not np.any(region):
+        return 0.0
+    span = region.shape[1]-1 - region.argmax(1) - region[:, ::-1].argmax(1)
+    return float(np.median(span[region.any(axis=1)]))
 
 
 def top_area_ratio(mask: np.ndarray, a: int, b: int) -> float:
@@ -153,13 +154,11 @@ def gore_tip_ratio(mask: np.ndarray) -> float:
     if binary.size == 0:
         return -1.0
     h = binary.shape[0]
-    tip: int | None = None
-    for v in range(0, h):
-        if len(row_runs(binary[v])) >= 2:
-            tip = v
-        elif tip is not None and len(row_runs(binary[v])) <= 1:
-            break
-    return (float(tip) / float(h)) if tip is not None else -1.0
+    rows = np.flatnonzero(_run_counts(binary) >= 2)
+    if not rows.size:
+        return -1.
+    gaps = np.flatnonzero(np.diff(rows) > 1)
+    return float(rows[gaps[0] if gaps.size else -1])/h
 
 
 @dataclass(frozen=True)
@@ -230,7 +229,7 @@ def score_in_circle_fork_moment(
     top_n = max(8, top[1] - top[0])
     top_dual_f = (
         100.0
-        * sum(1 for v in range(top[0], top[1]) if len(row_runs(free[v])) >= 2)
+        * np.count_nonzero(_run_counts(free[slice(*top)]) >= 2)
         / top_n
     )
     span = median_span_px(free, *far) / max(median_span_px(free, *near), 1.0)
@@ -319,15 +318,15 @@ def score_out_fork_moment(
     top_n = max(8, top[1] - top[0])
     top_dual_r = (
         100.0
-        * sum(1 for v in range(top[0], top[1]) if len(row_runs(r[v])) >= 2)
+        * np.count_nonzero(_run_counts(r[slice(*top)]) >= 2)
         / top_n
     )
     span_r = median_span_px(r, *far) / max(median_span_px(r, *near), 1.0)
     wa2 = top_area_ratio(w, *far)
     gore = 100.0 * gore_tip_ratio(r)
-    run_counts = [len(row_runs(w[v])) for v in range(*far)]
+    run_counts = _run_counts(w[slice(*far)])
     frac3 = (
-        100.0 * sum(1 for c in run_counts if c >= 3) / max(len(run_counts), 1)
+        100.0 * np.count_nonzero(run_counts >= 3) / max(len(run_counts), 1)
     )
     road_pct = 100.0 * float(r.mean())
     white_pct = 100.0 * float(w.mean())

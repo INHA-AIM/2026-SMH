@@ -9,7 +9,7 @@ usage() {
 ./run.sh sim --headless --verify-course [--seconds 240] [--capture] [route_mode:=in]
   경로 검증 옵션 [--lateral-cm 5] [--heading-deg -5]  양수는 왼쪽 이동, 반시계 회전
 ./run.sh replay out_cam [--stride 3] [--limit 100] [--debug] [--route out]
-./run.sh replay in_cam --roundabout [--tracking-only] [--debug]
+./run.sh replay in_cam --roundabout [--tracking-only] [--debug] [--profile]
 ./run.sh replay ../data/bags/bag_auto_20260716_004154 [--tracking-only]
 ./run.sh real [--enable-motion] [--route in|out]   D3-G 전용, 기본 관찰
 ./run.sh test
@@ -58,6 +58,7 @@ if [[ $cmd == replay ]]; then
   require_file "$repo/tools/replay.py"
   require_file "$repo/tools/replay_debug.py"
   require_file "$repo/tools/replay_metrics.py"
+  require_file "$repo/tools/replay_profile.py"
   session=$1
   shift
   if [[ $session = /* || $session = */* || -d "$invocation/$session" ]]; then

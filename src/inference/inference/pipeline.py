@@ -1103,11 +1103,9 @@ class MainPlanner:
         if norms[0] >= radius:
             return (xy[0] * (radius / max(norms[0], 1e-6))).astype(np.float32)
 
-        for index in range(xy.shape[0] - 1):
+        for index in np.flatnonzero((norms[:-1] <= radius) & (norms[1:] >= radius)):
             p0 = xy[index].astype(np.float64)
             p1 = xy[index + 1].astype(np.float64)
-            if norms[index] > radius or norms[index + 1] < radius:
-                continue
             direction = p1 - p0
             a = float(np.dot(direction, direction))
             b = 2.0 * float(np.dot(p0, direction))
@@ -2442,7 +2440,9 @@ class MainPlanner:
         )
         # Sign first so OUT can gate fork perception before detect().
         # Capture uses previous-frame latch (stretch lasts ≫1 frame).
-        traffic = traffic_sign.detect(frame, isolated_led=self.config.isolated_led)
+        # The IN paint tracker counts passes and never selects by arrow.
+        traffic = traffic_sign.detect(frame, isolated_led=self.config.isolated_led,
+                                      detect_direction=not self.config.track_ring)
         aruco = aruco_detection.detect(frame, now=now_sec, debouncer=self._aruco_stop)
         red_stop = self.config.stop_on_red and traffic.signal is TrafficSignal.RED
         marker_stop = self.config.stop_on_aruco and aruco.should_stop

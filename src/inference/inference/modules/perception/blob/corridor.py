@@ -19,6 +19,7 @@ Pipeline
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -91,23 +92,29 @@ def dt_strip_from_blob(
     h, w = blob.shape[:2]
     half = 0.5 * float(track_width_m) / float(meters_per_pixel)
     mids = smooth_mids_1d(dt_ridge_mids(blob), win=15)
-    out = np.zeros_like(blob)
-    left = np.full(h, np.nan, dtype=np.float32)
-    right = np.full(h, np.nan, dtype=np.float32)
-    ego = (w - 1) * 0.5
-    for v in range(h):
-        mid = float(mids[v]) if np.isfinite(mids[v]) else ego
-        u0 = int(np.clip(np.floor(mid - half), 0, w - 1))
-        u1 = int(np.clip(np.ceil(mid + half), 0, w - 1))
-        row = blob[v, u0 : u1 + 1]
-        out[v, u0 : u1 + 1] = row
-        cols = np.flatnonzero(out[v] > 0)
-        if cols.size >= 2:
-            left[v] = float(cols[0])
-            right[v] = float(cols[-1])
-        elif cols.size == 1:
-            left[v] = right[v] = float(cols[0])
-    return out, left, right
+    # Match the original scalar floor/ceil, including single-pixel rails.
+    center = np.where(np.isfinite(mids), mids.astype(np.float64), (w-1)*.5)
+    low = np.clip(np.floor(center-half), 0, w-1)
+    high = np.clip(np.ceil(center+half), 0, w-1)
+    columns = np.arange(w)
+    out = np.where((columns >= low[:, None]) & (columns <= high[:, None]), blob, 0)
+    return out, *_rails(out, min_pixels=1)
+
+
+def _rails(strip, *, min_pixels):
+    present = strip > 0
+    valid = np.count_nonzero(present, axis=1) >= min_pixels
+    left = present.argmax(axis=1).astype(np.float32)
+    right = (strip.shape[1]-1-present[:, ::-1].argmax(axis=1)).astype(np.float32)
+    left[~valid] = right[~valid] = np.nan
+    return left, right
+
+
+@lru_cache(maxsize=4)
+def _ego_band(shape, mpp, x_max, geom):
+    band = build_kinematic_ego_band(shape, meters_per_pixel=mpp, x_max_m=x_max, geom=geom)
+    band.setflags(write=False)
+    return band
 
 
 def _paint_wall_flood(
@@ -192,12 +199,7 @@ def extract_drivable_blob(
 
     # Soft ego band to drop far side-course bleed before DT.
     geom = replace(vehicle_geom_for_platform('sim'), track_width_m=float(track_width_m))
-    band = build_kinematic_ego_band(
-        near.shape[:2],
-        meters_per_pixel=float(meters_per_pixel),
-        x_max_m=float(x_max_m),
-        geom=geom,
-    )
+    band = _ego_band(near.shape[:2], float(meters_per_pixel), float(x_max_m), geom)
     near_band = cv2.bitwise_and(near, band)
     if int(np.count_nonzero(near_band)) < 80:
         near_band = near
@@ -224,15 +226,7 @@ def extract_drivable_blob(
             if int(np.count_nonzero(fused)) >= max(60, int(0.35 * strip_px)):
                 strip = fused
                 method = 'dt_strip+walls'
-                # Refresh rails from fused
-                h, w = strip.shape
-                left = np.full(h, np.nan, np.float32)
-                right = np.full(h, np.nan, np.float32)
-                for v in range(h):
-                    cols = np.flatnonzero(strip[v] > 0)
-                    if cols.size >= 2:
-                        left[v] = float(cols[0])
-                        right[v] = float(cols[-1])
+                left, right = _rails(strip, min_pixels=2)
 
     valid_rows = int(np.sum(np.isfinite(left) & np.isfinite(right))) if left.size else 0
     cov = float(np.mean(strip > 0)) if strip.size else 0.0
