@@ -185,6 +185,40 @@ def test_roundabout_scoring_requires_two_ordered_passes_and_the_exit(tmp_path):
         roundabout_metrics(tmp_path, dict(info, stride=3))
 
 
+def test_sparse_roundabout_scoring_keeps_camera_indices_and_checks_the_prefix(tmp_path):
+    from compare_replays import roundabout_metrics
+    info = dict(session='bag_20260715_230316', route='in', stride=14, stride_offset=1, trim=0.)
+    rows = [dict(frame=i, stamp_ns=i*33000000, path='yellow_centerline',
+                 state='roundabout_circle' if i < 1079 else 'roundabout_exit',
+                 steering=0., target_y_m=.02, fork=0, step_ms=1, light='unknown',
+                 turn='unknown', passes=int(i >= 631) + int(i >= 1079),
+                 pass_event=int(i in (631, 1079)), ring_rows=20)
+            for i in range(1, 1225, 14)]
+
+    def score(**settings):
+        with (tmp_path/'predicted.csv').open('w') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        return roundabout_metrics(tmp_path, {**info, **settings})
+
+    result = score()
+    assert result['frames'] == 50 and result['exit_frame'] == 1079
+    assert result['matched_passes'] and result['pass_frames'] == [631, 1079]
+    rows[4]['state'] = 'roundabout_exit'
+    assert not score()['matched_passes']
+    rows[4]['state'] = 'normal'
+    rows[4]['pass_event'] = 1
+    assert not score()['matched_passes']
+    with pytest.raises(ValueError, match='stride'):
+        score(stride_offset=0)
+    with pytest.raises(ValueError, match='stride'):
+        score(stride_offset=14)
+    rows.pop(3)
+    with pytest.raises(ValueError, match='Incomplete'):
+        score()
+
+
 def test_stride_offsets_keep_absolute_frame_numbers_and_camera_timestamps(tmp_path):
     bag = bag_fixture(tmp_path, False)
     planner = MainPlanner(load_planner_config(route_mode='in', profile='real'))

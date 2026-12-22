@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+from itertools import islice
 from pathlib import Path
 
 
@@ -33,17 +34,24 @@ def _window(directory, data, name):
     with labels.open(newline='') as stream:
         match = next((row for row in csv.DictReader(stream)
                       if row['session'] == data['session'] and row['route'] == data['route']), None)
-    if not match or data['stride'] != 1:
-        raise ValueError(f'{name} comparison requires a labelled course bag at stride 1')
+    if not match:
+        raise ValueError(f'{name} comparison requires a labelled course bag')
+    stride, offset = data['stride'], data.get('stride_offset', 0)
+    if not 0 <= offset < stride or (name == 'entry' and stride != 1):
+        raise ValueError(f'Unsupported stride or offset for {name} comparison')
     bounds = {k: int(v) for k, v in match.items() if k not in ('session', 'route')}
     first, last = bounds['first'], bounds['last']
+    expected = range(offset, last+1, stride)
     with (directory/'predicted.csv').open(newline='') as stream:
-        rows = list(csv.DictReader(stream))
-    if [int(row['frame']) for row in rows[:last+1]] != list(range(last+1)):
-        raise ValueError(f'Incomplete {name} window in {directory}')
-    for row in rows[first:last+1]:
+        rows = list(islice(csv.DictReader(stream), len(expected)))
+    if (not expected or expected[-1] < first or
+            [int(row['frame']) for row in rows] != list(expected)):
+        raise ValueError(f'Incomplete {name} window or incorrect stride in {directory}')
+    for row in rows:
         for key in ('stamp_ns', 'frame'):
             row[key] = int(row[key])
+        if row['frame'] < first:
+            continue
         for key in ('steering', 'target_y_m', 'step_ms'):
             row[key] = float(row[key])
         row['fork'] = int(row['fork'])
@@ -73,24 +81,24 @@ def roundabout_metrics(directory, data):
     from replay_metrics import summarize
 
     rows, bounds = _window(directory, data, 'roundabout')
-    end = bounds['last'] + 1
-    sample = rows[bounds['first']:end]
+    sample = [row for row in rows if row['frame'] >= bounds['first']]
     result = summarize(sample, data['trim'])
+    exit_frame = next((r['frame'] for r in rows if r['state'] == 'roundabout_exit'), None)
     events = None
     matched = None
     if 'pass_event' in rows[0]:
         # Include the approach so a spurious early count cannot be hidden.
-        events = [i for i, row in enumerate(rows[:end]) if int(row['pass_event'])]
-        matched = len(events) == 2 and all(
-            bounds[key+'_first'] <= i <= bounds[key+'_last']
-            and int(rows[i]['passes']) == n and rows[i]['state'] == state
-            for n, (i, key, state) in enumerate(zip(
-                events, ('keep', 'exit'), ('roundabout_circle', 'roundabout_exit')), 1)
+        observed = [r for r in rows if int(r['pass_event'])]
+        events = [r['frame'] for r in observed]
+        matched = len(events) == 2 and events[1] == exit_frame and all(
+            bounds[key+'_first'] <= row['frame'] <= bounds[key+'_last']
+            and int(row['passes']) == n and row['state'] == state
+            for n, (row, key, state) in enumerate(zip(
+                observed, ('keep', 'exit'), ('roundabout_circle', 'roundabout_exit')), 1)
         )
     result.update(pass_frames=events, matched_passes=matched,
                   arc_frames=sum(int(r.get('ring_rows', 0)) > 0 for r in sample),
-                  exit_frame=next((i for i, row in enumerate(rows[:end])
-                                   if row['state'] == 'roundabout_exit'), None))
+                  exit_frame=exit_frame)
     return result
 
 
