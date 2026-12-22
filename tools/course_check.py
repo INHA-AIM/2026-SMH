@@ -77,7 +77,9 @@ class CourseCheck(RouteCheck):
         super().__init__(route, spawn, roundabout=True, **kwargs)
         self.approach = Corridor(APPROACH)
         self.road, self.zones = return_route()
-        self.axle = wheel_dimensions()[0]/2
+        base, track, width = wheel_dimensions()
+        self.axle = base/2
+        self.rear_half_track = (track+width)/2
         self.samples = {name: [] for name, *_ in self.zones}
         self.peak_s = 0.
         self.max_merge = 0.
@@ -124,10 +126,12 @@ class CourseCheck(RouteCheck):
                 self.samples[name].append((error, math.remainder(yaw-heading, math.tau)))
                 break
         # The grid overlaps the spawn. Only accept the returning rear axle.
-        if self.phase == 'eval_straight_bottom' and x-self.axle*math.cos(yaw) <= FINISH_X:
+        last_wheel_x = x-self.axle*math.cos(yaw) + self.rear_half_track*abs(math.sin(yaw))
+        if self.phase == 'eval_straight_bottom' and last_wheel_x <= FINISH_X:
+            lateral = abs(y-self.axle*math.sin(yaw)-FINISH_Y)
             if not all(self.samples.values()) or math.cos(yaw) >= 0:
                 self.error = 'missed_zone'
-            elif abs(y-self.axle*math.sin(yaw)-FINISH_Y) > HALF_WIDTH:
+            elif lateral + self.rear_half_track*abs(math.cos(yaw)) > HALF_WIDTH:
                 self.error = 'outside_grid'
             else:
                 self.finished = True
@@ -152,7 +156,7 @@ class CourseCheck(RouteCheck):
                                  within_target=(rms <= criteria['cte_rms_m_max']
                                                 and peak <= criteria['cte_abs_max_m']
                                                 and angle <= criteria['heading_err_rms_rad_max']))
-        report.update(course=True, quality_ok=self.finished and all(
-            zone['within_target'] for zone in metrics.values()), phase=self.phase, events=events, zones=metrics,
+        quality = self.finished and all(zone['within_target'] for zone in metrics.values())
+        report.update(course=True, quality_ok=quality, phase=self.phase, events=events, zones=metrics,
                       max_merge_m=self.max_merge, mission_stops=False)
         return report

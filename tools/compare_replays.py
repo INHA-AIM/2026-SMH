@@ -37,7 +37,7 @@ def _window(directory, data, name):
     if not match:
         raise ValueError(f'{name} comparison requires a labelled course bag')
     stride, offset = data['stride'], data.get('stride_offset', 0)
-    if not 0 <= offset < stride or (name == 'entry' and stride != 1):
+    if not 0 <= offset < stride or (name in ('entry', 'return') and stride != 1):
         raise ValueError(f'Unsupported stride or offset for {name} comparison')
     bounds = {k: int(v) for k, v in match.items() if k not in ('session', 'route')}
     first, last = bounds['first'], bounds['last']
@@ -102,24 +102,41 @@ def roundabout_metrics(directory, data):
     return result
 
 
+def return_metrics(directory, data):
+    """Score the fixed suffix even if a candidate never switched back to white."""
+    from replay_metrics import summarize
+
+    rows, bounds = _window(directory, data, 'return')
+    suffix = rows[bounds['first']:]
+    result = summarize(suffix, data['trim'])
+    result['white_resume'] = next((r['frame'] for r in suffix if
+                                   r['state'] == 'normal' and r['path'] == 'white_centerline'), None)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     region = parser.add_mutually_exclusive_group()
+    region.add_argument('--return-road', action='store_true', help='score the full IN suffix after the ring')
     region.add_argument('--split', action='store_true', help='score the reviewed first junction')
     region.add_argument('--roundabout', action='store_true', help='score the IN lap and exit')
     parser.add_argument('directories', nargs='+', type=Path)
     args = parser.parse_args()
     try:
         results = compare(args.directories)
-        if args.split or args.roundabout:
+        if args.split or args.roundabout or args.return_road:
             settings = {(r['require_green'], r['stop_on_red'], r['stop_on_aruco']) for r in results}
             if len(settings) != 1:
                 raise ValueError('Compare runs with the same stop policy')
             for directory, data in zip(args.directories, results):
-                metric = split_metrics if args.split else roundabout_metrics
+                metric = return_metrics if args.return_road else (
+                    split_metrics if args.split else roundabout_metrics)
                 data.update(metric(directory, data))
     except (OSError, KeyError, ValueError) as exc:
         parser.error(str(exc))
+    if args.return_road:
+        for d, r in zip(args.directories, results):
+            print(f"white resume {r['white_resume']} in {d.name}")
     if args.split:
         print('entry / circle first frame and yellow path frames during split')
         for d, r in zip(args.directories, results):

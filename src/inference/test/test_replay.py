@@ -244,3 +244,18 @@ def test_diagnostic_lamp_needs_core_rim_and_dark_housing():
     assert lamp_candidate(image)[0] == 'red'
     image[np.all(image == 0, axis=2)] = 200
     assert lamp_candidate(image)[0] == 'unknown'
+
+
+def test_return_uses_fixed_suffix_not_observed_transition(tmp_path):
+    from compare_replays import return_metrics
+    data = dict(route='in', session='bag_20260715_212049', stride=1, trim=.1)
+    with (tmp_path/'predicted.csv').open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow('frame stamp_ns fork steering target_y_m step_ms state path light turn'.split())
+        for i in range(1791):
+            writer.writerow([i, i*1000000, 0, .2, .05, 30, 'normal',
+                             'white_centerline' if i >= 1087 else 'none', 'unknown', 'unknown'])
+    result = return_metrics(tmp_path, data)
+    assert (result['white_resume'], result['frames'], result['lost']) == (1087, 726, 22)
+    with pytest.raises(ValueError):
+        return_metrics(tmp_path, dict(data, stride=3))
