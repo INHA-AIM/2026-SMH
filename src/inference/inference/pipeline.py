@@ -15,6 +15,7 @@ import numpy as np
 import yaml
 
 from inference.modules import aruco_detection, lane_detection, traffic_sign
+from inference.modules.perception.entry import EMPTY, EntryTracker
 from inference.types import (
     ControlCommand,
     DrivingState,
@@ -126,6 +127,7 @@ class PlannerConfig:
     path_lost_stop_frames: int = 10
     fork_exit_off_frames: int = 8
     roundabout_entry_on_yellow: bool = True
+    track_in_entry: bool = False
     min_lap_time_sec: float = 5.0
     exit_branch_rank: int = 0
     # IN: moment-driven keep then exit (rank 1 = right keep, 0 = left exit).
@@ -363,6 +365,7 @@ def load_planner_config(
         path_lost_stop_frames=max(1, int(path_cfg.get('path_lost_stop_frames', 10))),
         fork_exit_off_frames=max(1, int(path_cfg.get('fork_exit_off_frames', 8))),
         roundabout_entry_on_yellow=bool(rb.get('entry_on_yellow', True)),
+        track_in_entry=bool(rb.get('track_entry', False)),
         min_lap_time_sec=max(0.0, float(rb.get('min_lap_time_sec', 5.0))),
         exit_branch_rank=int(rb.get('exit_branch_rank', 0)),
         in_exit_use_moment=bool(rb.get('in_exit_use_moment', True)),
@@ -578,6 +581,10 @@ class MainPlanner:
         self._out_capture_latched = False
         self._last_fork_arm_reason = 'none'
         self._roundabout_started_at: float | None = None
+        self._entry = EntryTracker()
+        self.capture_debug = False
+        self.lane_debug = None
+        self.debug_path = EMPTY.points
         self._yellow_valid_frames = 0
         self._path_lost_frames = 0
         self._fork_absent_frames = 0
@@ -2304,6 +2311,7 @@ class MainPlanner:
 
     def _drive(self, pursuit: PursuitResult) -> ControlCommand:
         if self.state in (
+            DrivingState.IN_ENTRY,
             DrivingState.ROUNDABOUT_CIRCLE,
             DrivingState.ROUNDABOUT_EXIT_READY,
             DrivingState.ROUNDABOUT_EXIT,
@@ -2424,12 +2432,28 @@ class MainPlanner:
         else:
             self._last_fork_arm_reason = 'stop'
         self._fork_perception_enabled = enable_fork
-        lane = lane_detection.detect(
-            frame,
+        track_entry = (prefer_yellow and self.config.track_in_entry
+                       and self.config.roundabout_entry_on_yellow
+                       and self.state in (DrivingState.NORMAL, DrivingState.IN_ENTRY))
+        lane_options = dict(
             active_branch_rank=active_rank,
             prefer_yellow=prefer_yellow,
             enable_fork=enable_fork,
         )
+        entry = EMPTY
+        if track_entry or self.capture_debug:
+            lane, self.lane_debug = lane_detection.detect_with_debug(frame, **lane_options)
+        else:
+            lane = lane_detection.detect(frame, **lane_options)
+        if frozen:
+            self._entry.reset()
+        elif track_entry:
+            entry = self._entry.update(self.lane_debug, lane, self.config.track_half_width_m)
+            if self.state is DrivingState.NORMAL and self._entry.seen >= 2:
+                self._set_state(DrivingState.IN_ENTRY, now_sec)
+            elif self.state is DrivingState.IN_ENTRY and self._entry.straight >= 3:
+                self._set_state(DrivingState.ROUNDABOUT_CIRCLE, now_sec)
+                self._entry.reset()
         # A stationary car must not consume a junction or lock an unconfirmed sign.
         branch_event = crossing_event = moment_rising = False
         if not frozen:
@@ -2457,6 +2481,7 @@ class MainPlanner:
             not frozen
             and self.config.route_mode is RouteMode.IN
             and self.state is DrivingState.NORMAL
+            and not track_entry
             and self.config.roundabout_entry_on_yellow
             and (
                 path_source is PathSource.YELLOW_CENTERLINE
@@ -2514,6 +2539,7 @@ class MainPlanner:
             if branch is not None and len(lane.branches) >= 2:
                 self._set_state(DrivingState.ROUNDABOUT_EXIT, now_sec)
 
+        path = color_path
         pursuit = PursuitResult(False)
         selected_branch_rank: int | None = None
         branch_selection_reason = 'none'
@@ -2532,6 +2558,12 @@ class MainPlanner:
             path_source = PathSource.STOP
             decision = 'red_signal_stop'
             pursuit = PursuitResult(False)
+        elif self.state is DrivingState.IN_ENTRY:
+            path_source = PathSource.YELLOW_CENTERLINE if entry.valid else PathSource.NONE
+            path_confidence = entry.paired / max(1, len(entry.points))
+            path = entry.points
+            pursuit = self._pure_pursuit(path, dt_sec)
+            decision = 'in_entry_paint'
         elif self.state is DrivingState.FORK_TURN:
             if self._fork_selected_rank is None:
                 self._lock_fork_selection()
@@ -2574,7 +2606,8 @@ class MainPlanner:
                     ):
                         path_source = self._fork_cached_source
                         path_confidence = self._fork_cached_confidence
-                        pursuit = self._pure_pursuit(self._fork_cached_path, dt_sec)
+                        path = self._fork_cached_path
+                        pursuit = self._pure_pursuit(path, dt_sec)
                         decision = 'out_fork_cached_branch'
                     else:
                         path, path_source, path_confidence, resume = (
@@ -2634,7 +2667,8 @@ class MainPlanner:
                     ):
                         path_source = self._fork_cached_source
                         path_confidence = self._fork_cached_confidence
-                        pursuit = self._pure_pursuit(self._fork_cached_path, dt_sec)
+                        path = self._fork_cached_path
+                        pursuit = self._pure_pursuit(path, dt_sec)
                         decision = 'roundabout_exit_cached'
                     else:
                         path, path_source, path_confidence, resume = (
@@ -2831,6 +2865,10 @@ class MainPlanner:
                 or k.startswith('stanley_')
                 or k.startswith('hybrid_')
             },
+            'entry_pairs': entry.paired,
+            'entry_single': entry.single,
+            'entry_gaps': entry.gaps,
+            'entry_aligned': entry.aligned,
             'path_points': pursuit.path_points,
             'target_x': round(pursuit.target_x, 3),
             'target_y': round(pursuit.target_y, 3),
@@ -2887,6 +2925,8 @@ class MainPlanner:
             'control_dt_sec': round(dt_sec, 4),
             'throttle': round(command.throttle, 3),
         }
+        if self.capture_debug:
+            self.debug_path = path
         return PlannerOutput(
             command=command,
             lane=lane,

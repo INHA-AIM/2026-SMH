@@ -32,10 +32,10 @@ def _metric_ipm():
         DEFAULT_CONFIG_PATH,
         build_ipm_maps,
         load_metric_ipm,
-        warp_metric_ipm,
+        resolve_crop_top_px,
     )
 
-    return DEFAULT_CONFIG_PATH, build_ipm_maps, load_metric_ipm, warp_metric_ipm
+    return DEFAULT_CONFIG_PATH, build_ipm_maps, load_metric_ipm, resolve_crop_top_px
 
 
 _ipm_map_x: np.ndarray | None = None
@@ -54,7 +54,7 @@ def get_ipm_params():
 
 def ensure_ipm_maps(img_w: int, img_h: int) -> tuple[np.ndarray, np.ndarray]:
     global _ipm_map_x, _ipm_map_y, _ipm_map_shape
-    _, build_ipm_maps, _, _ = _metric_ipm()
+    _, build_ipm_maps, _, resolve_crop_top_px = _metric_ipm()
     shape = (img_w, img_h)
     if (
         _ipm_map_x is None
@@ -62,7 +62,10 @@ def ensure_ipm_maps(img_w: int, img_h: int) -> tuple[np.ndarray, np.ndarray]:
         or _ipm_map_shape != shape
     ):
         params = get_ipm_params()
-        _ipm_map_x, _ipm_map_y, _valid = build_ipm_maps(img_w, img_h, params)
+        _ipm_map_x, _ipm_map_y, valid = build_ipm_maps(img_w, img_h, params)
+        # The map is relative to the crop. All callers here pass full frames.
+        # Preserve the -1 sentinel for pixels outside the camera frustum.
+        _ipm_map_y[valid] += resolve_crop_top_px(img_w, img_h, params)
         _ipm_map_shape = shape
     assert _ipm_map_x is not None and _ipm_map_y is not None
     return _ipm_map_x, _ipm_map_y
@@ -81,8 +84,8 @@ def warp_mask(mask: np.ndarray) -> np.ndarray:
 
 
 def warp_bgr(frame: np.ndarray) -> np.ndarray:
-    _, _, _, warp_metric_ipm = _metric_ipm()
-    return warp_metric_ipm(frame, get_ipm_params())
+    maps = ensure_ipm_maps(frame.shape[1], frame.shape[0])
+    return cv2.remap(frame, *maps, interpolation=cv2.INTER_LINEAR)
 
 
 def _load_hsv_bounds() -> dict[str, tuple[np.ndarray, np.ndarray]]:

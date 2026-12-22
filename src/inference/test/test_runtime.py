@@ -26,7 +26,8 @@ def test_profiles_and_real_start():
     real = load_planner_config(route_mode='out', profile='real')
     sim = load_planner_config(route_mode='out', profile='sim')
     assert (real.wheelbase_m, sim.wheelbase_m) == (0.175, 0.24)
-    assert (real.normal_tracker, sim.normal_tracker) == ('hybrid', 'mask_p')
+    assert (real.normal_tracker, sim.normal_tracker) == ('hybrid', 'pp')
+    assert load_planner_config(route_mode='in', profile='sim').normal_tracker == 'mask_p'
     assert real.path_lost_stop_frames == 1
     assert real.fork_path_hold_frames == real.mask_occlusion_hold_frames == 0
     planner = MainPlanner(real, steer_trim=0.1)

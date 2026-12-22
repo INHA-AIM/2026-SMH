@@ -2,7 +2,7 @@
 # route.mode may also be overridden at launch: route_mode:=in|out
 
 route:
-  # OUT forks/S-curve soft-corridor pack was unstable; IN + simple mask COM for now.
+  # Default course for standalone launch.
   mode: IN
   # OUT/IN fork layers: 0 = left, 1 = right (direction sign selects).
   default_out_branch_rank: 0
@@ -142,8 +142,11 @@ path:
   fork_exit_off_frames: 8
 
 roundabout:
-  # Enter circle mode once a stable yellow path or a yellow crossing line appears.
+  # Confirm a paired yellow approach before committing. Enter circulation
+  # only after the near boundaries have straightened and span the vehicle.
   entry_on_yellow: true
+  track_entry: true
+  defer_in_fork_geometry: true
   min_lap_time_sec: 5.0
   # lateral_rank: 0=left(exit), 1=right(keep circle) — moment pass policy §5.1.4
   exit_branch_rank: 0
@@ -199,8 +202,10 @@ debug:
 # that ratio. See docs/board-latency-and-sim2real.md for the full measurements.
 # ---------------------------------------------------------------------------
 profiles:
-  # Gazebo LIMO. No overrides: the base sections above ARE the sim values.
-  sim: {}
+  # Gazebo OUT: road area COM cuts across the initial white/yellow split.
+  sim:
+    tracker:
+      out: pp
 
   real:
     tracker:
@@ -242,7 +247,6 @@ profiles:
       fork_path_hold_frames: 0
 
     roundabout:
-      defer_in_fork_geometry: true
       branch_on_frames: 1     # sim 3 -> 0.45 s
       branch_off_frames: 2    # sim 8 -> 0.91 s
       crossing_on_frames: 1   # sim 2 -> 0.45 s

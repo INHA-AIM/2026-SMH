@@ -33,6 +33,7 @@ class DrivingState(str, Enum):
 
     WAIT_GREEN = 'wait_green'
     NORMAL = 'normal'
+    IN_ENTRY = 'in_entry'
     FORK_TURN = 'fork_turn'
     ROUNDABOUT_CIRCLE = 'roundabout_circle'
     ROUNDABOUT_EXIT_READY = 'roundabout_exit_ready'

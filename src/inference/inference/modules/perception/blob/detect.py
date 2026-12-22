@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from inference.modules.perception.entry import recover_paint
 from inference.modules.perception.blob.centerline import centerline_from_blob
 from inference.modules.perception.blob.corridor import extract_drivable_blob
 from inference.modules.perception.blob.masks import extract_bev_masks, get_ipm_params
@@ -93,8 +94,14 @@ def detect_with_debug(
         bev_width=int(ipm.bev_width),
         mode='dt_ridge',
     )
-    use_rail_center = False
-    _ = (use_rail_center,)
+    if np.count_nonzero(blob) * mpp**2 < .05:
+        recovery, is_yellow = recover_paint(masks, prefer, mpp, ipm.x_max_m, track_w/2)
+        if recovery.valid:
+            centerline, used_yellow = recovery.points, is_yellow
+            # No COM from disconnected background pixels. The planner can
+            # use the observed paint path, or return neutral if it is lost.
+            blob = np.zeros_like(blob)
+            rail_conf = 0.
 
     conf = min(1.0, float(centerline.shape[0]) / 40.0) if centerline.shape[0] else 0.0
     if rail_conf >= 0.22:
