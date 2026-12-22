@@ -26,6 +26,7 @@ def white_path(debug, lane, half_width, *, missing):
                 best = candidate
     return best if best.paired >= (8 if missing else 16) else EMPTY
 
+
 @dataclass
 class ReturnLane:
     """Commit once to white. Interrupted confirmations never carry across a stop."""

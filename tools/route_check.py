@@ -97,10 +97,10 @@ class RouteCheck:
         if self.lap and len(self.crossings) >= len(self.gates):
             self.after_split(prev, self.trace[-1])
             return
-        if not self.crossings:
-            self.before_split(self.trace[-1])
-            if self.error:
-                return
+        # Keep observing the corridor between the two split gates too.
+        self.before_split(self.trace[-1])
+        if self.error:
+            return
         for index, (line, centers) in enumerate(self.gates):
             if y < line <= b:
                 self.error = 'backwards'

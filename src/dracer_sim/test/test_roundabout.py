@@ -220,3 +220,16 @@ def test_course_shortcuts_and_wrong_direction():
     judge = course_start()
     line(judge, 1., 3.1, 0.)
     assert judge.error == 'outside_merge'
+
+
+def test_course_still_checks_the_line_between_the_two_split_gates():
+    from tools.course_check import CourseCheck
+    judge = CourseCheck('in', 'start')
+    judge.observe(0., *judge.origin)
+    for x, y in judge.approach.points[1:-1]:
+        _, a, b = judge.trace[-1][:3]
+        line(judge, x, y, math.atan2(y-b, x-a))
+    line(judge, -1.975, -2.80)
+    assert len(judge.crossings) == 1
+    line(judge, -1.70, -2.50)
+    assert judge.error == 'outside_split'
