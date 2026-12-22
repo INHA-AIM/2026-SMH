@@ -6,6 +6,17 @@ from inference.modules.perception.blob.corridor import dt_strip_from_blob
 from inference.modules.perception.blob.centerline import dt_ridge_mids, smooth_mids_1d
 from inference.modules.perception.fork.ego_shape import row_segments, score_out_ego_fork_shape
 from inference.modules.perception.fork.moment import dual_run_stats, gore_tip_ratio, row_runs
+from inference.pipeline import MainPlanner
+
+
+def test_pursuit_candidates_use_the_full_radius_at_a_float32_boundary():
+    # OUT 144948 frame 2463: the original scalar test skipped the first
+    # segment. Rounding the radius to float32 accepts an extra segment,
+    # changing the curvature estimate and subsequent hybrid commands.
+    xy = np.array([[.896, .00056726078], [.9, -.00026330567],
+                   [.90399992, -.0011098023], [1.084, -.0556333]], np.float32)
+    assert float(np.linalg.norm(xy[1])) < .9 < np.linalg.norm(xy[1].astype(np.float64))
+    np.testing.assert_array_equal(MainPlanner._target_at_radius(xy, .9), xy[-1])
 
 
 @pytest.mark.parametrize('columns', [1, 10, 385, 386])

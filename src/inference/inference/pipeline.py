@@ -1094,7 +1094,9 @@ class MainPlanner:
         if xy.shape[0] == 0:
             return None
         radius = max(1e-4, float(radius))
-        norms = np.linalg.norm(xy, axis=1)
+        # Compare the original norms against the full Python radius. NumPy
+        # can round a scalar down to float32 in an array comparison.
+        norms = np.linalg.norm(xy, axis=1).astype(np.float64, copy=False)
 
         # If the visible path starts beyond LD, extend the first ray toward the
         # vehicle. This keeps target distance deterministic instead of jumping.
