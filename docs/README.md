@@ -4,6 +4,8 @@
 
 ## 통합 버전
 
+[IN 전체 경로와 Replay 성능](course-validation.md)에서 출발부터 결승 격자 복귀까지의 판정, 타이어 여유 폭과 처리 시간 비교를 확인한다.
+
 [실행 명령](../README.md) · [새 PC와 보드 설치](setup.md) · [보드 점검](board-workflow.md) · [첫 분기 검증](entry-validation.md) · [회전교차로 반복 검증](roundabout-validation.md) · [신호 판정 분석](traffic-light-audit.md) · [통합 시험 이력](validation.md) · [Replay 수치](replay-results.csv)
 
 ## 대회 당시 설계와 참고 기록

@@ -1,0 +1,10 @@
+case,stage,issue,code,route_ok,passed,shutdown_ok,sim_s,reason,max_joint_interval_s
+in_roundabout_entry-1,previous,pressure,1,False,False,False,150.0,launch_error,0.068
+inout_fork-1,previous,pressure,1,False,False,True,150.0,timeout,0.068
+inout_fork-1,previous,interrupted,,True,True,True,106.35,passed,0.034
+inout_fork-3,previous,interrupted,,True,True,True,106.43,passed,0.034
+inout_fork-5,previous,interrupted,,,,,,,
+start-3,previous,interrupted,,True,True,True,179.8,passed,0.068
+in_roundabout_entry-2,final,slow-stop,1,True,False,False,89.49,server_stop_failed,0.306
+gui,final,joint-gap,0,True,True,True,179.16,passed,0.204
+inout_fork-1,final,joint-gap,0,True,True,True,106.58,passed,0.272

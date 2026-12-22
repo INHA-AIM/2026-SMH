@@ -2,6 +2,8 @@
 
 2026-12-21~22 · [실행](../README.md) · [51개 Replay 비교 행](replay-results.csv) · [D3-G 현장 점검](board-workflow.md)
 
+2026-12-23 후속 시험은 [IN 전 구간과 처리 시간](course-validation.md)에 정리했다. 이 문서의 보드 측정은 이전 버전 기준이다.
+
 ## 첫 분기 후속 검증
 
 [카메라 없이 실시한 IN·OUT 시험](entry-validation.md)에서 초기 진입 실패를 재현하고 마스크 좌표와 경로 선택을 수정했다. 아래는 변경 전 기준과 보드 시험 이력이다.
