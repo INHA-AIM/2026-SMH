@@ -25,6 +25,8 @@ from sensor_msgs.msg import CompressedImage
 from inference.pipeline import MainPlanner, load_planner_config
 from inference.modules.direction_sign import detector
 from bag_paths import ROUTES, resolve_bag
+from replay_debug import debug_video, render
+from replay_metrics import summarize
 
 CAMERA = '/camera/image/compressed'
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,49 +71,15 @@ def records(bag):
                 yield ns, topic, deserialize_message(data, cls)
 
 
-def summarize(rows, trim):
-    valid = [r['path'] not in ('none', 'hold_previous', 'stop') for r in rows]
-    pairs = [(a, b) for i, (a, b) in enumerate(zip(rows, rows[1:])) if valid[i] and valid[i+1]]
-    flips = 0
-    last = 0
-    for ok, row in zip(valid, rows):
-        steering = row['steering'] - trim
-        if not ok:
-            last = 0
-        elif abs(steering) > 0.03:
-            flips += int(last * steering < 0)
-            last = steering
-    seconds = (rows[-1]['stamp_ns'] - rows[0]['stamp_ns']) * 1e-9
-    def delta(key):
-        return round(float(np.mean([abs(a[key]-b[key]) for a,b in pairs])), 6) if pairs else None
-    largest = max(pairs, key=lambda ab: abs(ab[0]['steering'] - ab[1]['steering']), default=None)
-    loss = streak = 0
-    start = None
-    for index, row in enumerate(rows):
-        streak = streak + 1 if row['path'] in ('none', 'hold_previous') else 0
-        if streak > loss:
-            loss, start = streak, rows[index + 1 - streak]['frame']
-    return dict(
-        largest_steer_step_frame=largest[1]['frame'] if largest else None,
-        longest_loss_frames=loss, longest_loss_start=start,
-        frames=len(rows), seconds=round(seconds, 6), valid_pairs=len(pairs),
-        lost=sum(r['path'] in ('none', 'hold_previous') for r in rows),
-        stops=sum(r['path'] == 'stop' for r in rows),
-        mean_abs_target_y_delta_m=delta('target_y_m'), mean_abs_steer_delta=delta('steering'),
-        flips=flips, flips_per_sec=round(flips/seconds, 4) if seconds else None,
-        saturated=sum(abs(r['steering']) >= 0.99 for r in rows),
-        step_ms_p50_p95=np.percentile([r['step_ms'] for r in rows], [50, 95]).round(3).tolist(),
-        paths=Counter(r['path'] for r in rows), signals=Counter(r['light'] for r in rows),
-        signs=Counter(r['turn'] for r in rows), forks=sum(r['fork'] for r in rows),
-    )
-
-
-def evaluate(bag, planner, dest, stride=1, limit=None):
+def evaluate(bag, planner, dest, stride=1, limit=None, debug=False):
+    planner.capture_debug = debug
     env = environment()
     dest.mkdir(parents=True, exist_ok=False)
     rows = []
     controls = index = 0
-    with (dest/'recorded.csv').open('w', newline='') as ref, (dest/'predicted.csv').open('w', newline='') as out:
+    with (debug_video(dest, stride, debug) as video,
+          (dest/'recorded.csv').open('w', newline='') as ref,
+          (dest/'predicted.csv').open('w', newline='') as out):
         reference = csv.writer(ref)
         reference.writerow(['stamp_ns', 'steering', 'throttle'])
         for ns, topic, msg in records(bag):
@@ -134,7 +102,12 @@ def evaluate(bag, planner, dest, stride=1, limit=None):
                        throttle=result.command.throttle, light=result.traffic.signal.value,
                        turn=result.traffic.turn.value, fork=int(result.lane.fork_active),
                        white=int(result.lane.white_visible), yellow=int(result.lane.yellow_visible),
-                       step_ms=round(elapsed, 5))
+                       step_ms=round(elapsed, 5), target_x_m=result.debug['target_x'],
+                       confidence=result.debug['path_confidence'],
+                       entry_pairs=result.debug['entry_pairs'], entry_single=result.debug['entry_single'],
+                       entry_gaps=result.debug['entry_gaps'], entry_aligned=int(result.debug['entry_aligned']))
+            if video is not None:
+                video.write(render(frame, row, planner, result))
             if not rows:
                 writer = csv.DictWriter(out, fieldnames=list(row))
                 writer.writeheader()
@@ -146,6 +119,8 @@ def evaluate(bag, planner, dest, stride=1, limit=None):
         raise ValueError(f'No {CAMERA} messages in {bag}')
     env['onnx_session'] = detector._session is not None
     summary = dict(session=bag.name, stride=stride, controls=controls,
+                   entry_tracking=planner.config.track_in_entry, debug_video=debug,
+                   states=Counter(r['state'] for r in rows),
                    isolated_led=planner.config.isolated_led, stop_on_red=planner.config.stop_on_red,
                    stop_on_aruco=planner.config.stop_on_aruco,
                    require_green=planner.config.require_green_to_start, trim=planner.steer_trim, environment=env,
@@ -163,6 +138,7 @@ def main():
     parser.add_argument('--tracker', choices=['mask_p', 'pp', 'hybrid', 'stanley'])
     parser.add_argument('--tracking-only', action='store_true',
                         help='offline tracker comparison without mission stop gates')
+    parser.add_argument('--debug', action='store_true', help='save camera, BEV, masks and target as debug.avi')
     parser.add_argument('--stride', type=int, default=1)
     parser.add_argument('--limit', type=int)
     args = parser.parse_args()
@@ -179,7 +155,7 @@ def main():
     trim = float(yaml.safe_load((ROOT/'config/vehicle_config.yaml').read_text())['STEER_TRIM'])
     dest = ROOT / 'runs' / 'replay' / bag.name / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     cv2.setNumThreads(1)
-    evaluate(bag, MainPlanner(cfg, steer_trim=trim), dest, args.stride, args.limit)
+    evaluate(bag, MainPlanner(cfg, steer_trim=trim), dest, args.stride, args.limit, args.debug)
 
 
 if __name__ == '__main__':

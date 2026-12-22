@@ -96,3 +96,49 @@ def test_comparison_refuses_shifted_time_axis(tmp_path):
     (b/'predicted.csv').write_text('frame,stamp_ns\n0,24\n')
     with pytest.raises(ValueError, match='timestamps'):
         compare([a, b])
+
+
+def test_debug_video_preserves_predictions_and_counts(tmp_path):
+    bag = bag_fixture(tmp_path, False)
+    outputs = []
+    for debug in (False, True):
+        cfg = load_planner_config(route_mode='in', profile='real')
+        dest = tmp_path/str(debug)
+        replay.evaluate(bag, MainPlanner(cfg), dest, debug=debug)
+        with (dest/'predicted.csv').open() as f:
+            rows = list(csv.DictReader(f))
+            for row in rows:
+                row.pop('step_ms')
+        outputs.append(rows)
+        assert (dest/'debug.avi').exists() is debug
+    assert outputs[0] == outputs[1]
+    cap = cv2.VideoCapture(str(dest/'debug.avi'))
+    try:
+        for _ in outputs[0]:
+            ok, frame = cap.read()
+            assert ok and frame.shape == (380, 992, 3)
+        assert not cap.read()[0]
+    finally:
+        cap.release()
+
+
+def test_junction_labels_and_incomplete_runs(tmp_path):
+    from compare_replays import split_metrics
+    info = dict(session='bag_20260715_230316', route='in', stride=1, trim=.1)
+    rows = [dict(frame=i, stamp_ns=i*33000000, path='yellow_centerline',
+                 state='normal' if i < 277 else 'in_entry' if i < 380 else 'roundabout_circle',
+                 steering=.1, target_y_m=.02, fork=0, step_ms=1, light='unknown', turn='unknown')
+            for i in range(410)]
+    with (tmp_path/'predicted.csv').open('w') as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows[:-1])
+        stream.flush()
+        with pytest.raises(ValueError, match='Incomplete'):
+            split_metrics(tmp_path, info)
+        writer.writerow(rows[-1])
+    metrics = split_metrics(tmp_path, info)
+    assert (metrics['entry'], metrics['circle'], metrics['frames']) == (277, 380, 230)
+    assert metrics['turn_frames'] == metrics['yellow_turn'] == 115
+    with pytest.raises(ValueError, match='stride'):
+        split_metrics(tmp_path, dict(info, stride=3))
