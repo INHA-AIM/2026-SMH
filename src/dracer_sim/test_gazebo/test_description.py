@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 import pytest
 
 
@@ -34,3 +34,17 @@ def test_robot_description_has_one_owner_and_the_same_spawn_source(robot):
     spawn = next(node for node in nodes if node['executable'] == 'spawn_entity.py')
     args = spawn['arguments']
     assert args[args.index('-file')+1] == 'spawn.urdf'
+
+
+@pytest.mark.parametrize('headless,gui', [('true', 'false'), ('false', 'true')])
+def test_gazebo_server_exit_stops_both_launch_modes(headless, gui):
+    share = Path(get_package_share_directory('dracer_sim'))
+    launch = runpy.run_path(str(share/'launch/sim_bringup.launch.py'))
+    context = LaunchContext()
+    context.launch_configurations['headless'] = headless
+    server, = [action for action in launch['generate_launch_description']().entities
+               if isinstance(action, IncludeLaunchDescription) and action.condition.evaluate(context)]
+    settings = dict(server.launch_arguments)
+    assert settings['gui'] == gui
+    assert settings['server_required'] == 'true'
+    assert settings['gui_required'] == 'false'

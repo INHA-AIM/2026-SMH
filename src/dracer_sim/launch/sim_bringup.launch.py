@@ -296,6 +296,15 @@ def generate_launch_description():
   world_path = os.path.join(pkg_share, 'worlds', 'track_cw.world')
   models_path = os.path.join(pkg_share, 'models')
   headless = LaunchConfiguration('headless')
+  # The probe stops gzserver first. Its exit must also stop the ROS nodes
+  # and any GUI client, even when the client still has an open window.
+  gazebo_launch = os.path.join(get_package_share_directory('gazebo_ros'), 'launch', 'gazebo.launch.py')
+  gazebo_args = {
+    'world': world_path,
+    'verbose': 'false',
+    'server_required': 'true',
+    'gui_required': 'false',
+  }
   catalog = load_spawn_pose_catalog(pkg_share)
   pose_choices = sorted(catalog['poses'].keys()) + ['custom']
   default_pose = catalog['default'] if catalog['default'] in catalog['poses'] else 'start'
@@ -378,28 +387,14 @@ def generate_launch_description():
     ),
 
     IncludeLaunchDescription(
-      PythonLaunchDescriptionSource(
-        os.path.join(get_package_share_directory('gazebo_ros'), 'launch', 'gazebo.launch.py')
-      ),
-      launch_arguments={
-        'world': world_path,
-        'verbose': 'false',
-        'gui': 'false',
-        'server_required': 'true',
-        'gui_required': 'false',
-      }.items(),
+      PythonLaunchDescriptionSource(gazebo_launch),
+      launch_arguments={**gazebo_args, 'gui': 'false'}.items(),
       condition=IfCondition(headless),
     ),
 
     IncludeLaunchDescription(
-      PythonLaunchDescriptionSource(
-        os.path.join(get_package_share_directory('gazebo_ros'), 'launch', 'gazebo.launch.py')
-      ),
-      launch_arguments={
-        'world': world_path,
-        'verbose': 'false',
-        'gui': 'true',
-      }.items(),
+      PythonLaunchDescriptionSource(gazebo_launch),
+      launch_arguments={**gazebo_args, 'gui': 'true'}.items(),
       condition=UnlessCondition(headless),
     ),
 
