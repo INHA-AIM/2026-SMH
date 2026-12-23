@@ -10,11 +10,14 @@ fail() { echo "Kit: $*" >&2; exit 1; }
 if [[ ! -e "$VENDOR" ]]; then
   mkdir -p external
   # Only src is required. Skip 170 MiB of high-resolution documentation.
+  # mktemp creates a mode-0700 parent. Gazebo runs as nobody and must traverse
+  # the Kit checkout to resolve the colcon symlink-install package markers.
   tmp=$(mktemp -d external/kit.XXXXXXXX)
   git clone --depth=1 --filter=blob:none --sparse --branch v1.0.0 \
-    https://github.com/topst-development/D-Racer-Kit.git "$tmp"
-  git -C "$tmp" sparse-checkout set src
-  mv -T "$tmp" "$VENDOR"
+    https://github.com/topst-development/D-Racer-Kit.git "$tmp/kit"
+  git -C "$tmp/kit" sparse-checkout set src
+  mv -T "$tmp/kit" "$VENDOR"
+  rmdir "$tmp"
 fi
 [[ -d "$VENDOR/.git" && $(git -C "$VENDOR" rev-parse HEAD) == "$REV" ]] || fail "expected v1.0.0 ($REV) at $VENDOR"
 for patch in "$ROOT"/patches/*.patch; do
