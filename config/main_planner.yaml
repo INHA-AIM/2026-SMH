@@ -40,7 +40,7 @@ pure_pursuit:
   near_path_extrapolation_max_m: 0.35
   wheelbase_m: 0.24
   # Sim plant is LIMO L=0.24, NOT D-Racer L=0.175. Match shared R_min=0.385:
-  # δ_sim=atan(0.24/0.385)≈0.5574. Real car overlay: 0.175 / 0.4266
+  # δ_sim=atan(0.24/0.385)≈0.5574. Archived race setting: 0.175 / 0.4266
   # Live geometry is selected by profiles.real below.
   max_steer_angle_rad: 0.5574
   max_steering_command: 1.0

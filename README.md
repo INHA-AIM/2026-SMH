@@ -1,6 +1,6 @@
 # SEA:ME 2026 · D-Racer
 
-ROS 2 Humble 기반의 D-Racer와 Gazebo Classic용 주행 코드다. PC에서는 Docker로 시뮬레이션과 실차 기록 분석을 하고, TOPST D3-G에서는 네이티브 환경으로 실행한다. 개발 기준은 통합 브랜치다. 대회 당시 설정과 결과는 [문서 목차](docs/README.md)에 남아 있다.
+ROS 2 Humble 기반의 D-Racer와 Gazebo Classic용 주행 코드다. PC에서는 Docker로 시뮬레이션과 실차 기록 분석을 하고, TOPST D3-G에서는 네이티브 환경으로 실행한다. 개발 기준은 `main`이다. 통합 전 브랜치는 `archive/2026-seame/<기존 브랜치명>` 태그로 확인할 수 있다. 대회 당시 설정과 결과는 [문서 목차](docs/README.md)에 남아 있다.
 
 [설치와 새 PC 복구](docs/setup.md) · [IN 전 구간과 연산 성능](docs/course-validation.md) · [IN 진입 시험](docs/entry-validation.md) · [회전교차로 검증](docs/roundabout-validation.md) · [통합 검증 이력](docs/validation.md) · [보드 점검](docs/board-workflow.md) · [역할 분담](docs/roles.md) · [협업](docs/collaboration.md)
 

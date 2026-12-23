@@ -1,10 +1,16 @@
 # D3-G 보드 점검과 벤치 시험
 
-검증 대상은 TOPST D3-G, Ubuntu 22.04 ARM64, ROS 2 Humble, D-Racer-Kit v1.0.0이다. 2026-12-22까지 보드에서 빌드·테스트·bag 추론을 확인했다. C920e 영상 수신과 모터·서보 실동작은 미확인이다. 트랙 주행용 설정을 확정하려면 별도 시험이 필요하다.
+검증 대상은 TOPST D3-G, Ubuntu 22.04 ARM64, ROS 2 Humble, D-Racer-Kit v1.0.0이다. 2026-12-23에 통합 코드 `b8316ee`로 보드에서 11개 패키지를 새로 빌드하고 테스트 224개를 통과했다. C920e 영상 수신과 모터·서보 실동작은 미확인이다. 트랙 주행용 설정을 확정하려면 별도 시험이 필요하다.
+
+## 녹화 영상으로 확인한 범위
+
+- D3-G와 PC에서 같은 IN·OUT 실차 영상을 9가지 조건으로 재처리했다. 중복 표본을 포함한 3,465행에서 처리 시간을 제외한 예측 CSV가 모두 일치했다. 실차 프로필의 인지 노드에 녹화 영상을 코스별로 8장씩 넣었고 제어 발행자 수는 0이었다. 이 시험은 실제 카메라와 모터를 사용하지 않았다.
+- `in_cam`을 6장마다 한 번씩 추종만 비교한 367장 시험에서 기본 실차 설정은 원형 차로를 벗어나는 판단을 하지 못했다. Replay의 `--roundabout`을 사용하면 원본 1080번에서 출구로 전환해 1260번에서 일반 주행 상태로 돌아왔다. [추가 시험](course-validation.md)도 참고한다.
+- [설정 파일](../config/main_planner.yaml)의 실차 최대 조향각은 7월 12일 실측값 0.3054 rad다. [현장 설정](archive/main_planner.real_car.yaml)의 0.4266 rad는 팀의 선회반경 기준으로 계산한 값이다. 여섯 녹화에서 이 값만 바꿔 비교하면 출력 포화는 411장에서 143장으로 줄고 경로 유실은 각각 74장이었다. 재사용 전에 실물의 조향각을 확인한다.
 
 ## 설치 확인
 
-기존 `~/2026-SMH`, `~/D-Racer-Kit`, `~/2026-SMH-team-new`를 그대로 두고 [새 폴더에 설치](setup.md)한다. 시험 폴더는 `~/2026-SMH-integration`이다. 공식 Kit의 src를 독립적으로 관리한다. 보드에는 colcon, ROS 메시지·launch 및 cv_bridge, Python OpenCV와 ArUco, GStreamer, numpy, PyYAML, onnxruntime, smbus2, Flask, pytest, flock이 필요하다. 설치된 버전과 사용 중인 작업 트리를 확인한다.
+기존 `~/2026-SMH`, `~/D-Racer-Kit`, `~/2026-SMH-team-new`를 그대로 두고 [새 폴더에 설치](setup.md)한다. 아래 예시는 `~/2026-SMH-integration`에 새로 설치한 경우다. 기존 시험 폴더를 재사용할 때는 커밋과 패키지 경로를 먼저 확인한다. 공식 Kit의 src를 독립적으로 관리한다. 보드에는 colcon, ROS 메시지·launch 및 cv_bridge, Python OpenCV와 ArUco, GStreamer, numpy, PyYAML, onnxruntime, smbus2, Flask, pytest, flock이 필요하다. 설치된 버전과 사용 중인 작업 트리를 확인한다.
 
 ```bash
 cd ~/2026-SMH-integration

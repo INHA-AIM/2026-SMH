@@ -4,7 +4,7 @@
 
 ## Linux 또는 WSL PC
 
-1. 루트에 `run.sh`가 있는 통합 커밋을 일반 Git 작업 트리로 가져온다. 검토 중인 버전은 워크스페이스의 `restore/restore.py`로 복원할 수 있다. 원격 main은 반영 전까지 이전 코드다.
+1. `git clone https://github.com/INHA-AIM/2026-SMH.git`으로 `main`을 받아 `cd 2026-SMH`로 이동한다. 실차 기록과 미커밋 자료까지 필요하면 별도 보관한 워크스페이스의 `restore/restore.py`로 새 경로에 복원한다.
 2. Git, Bash, Python 3, Docker BuildKit이 필요하다. Windows에서는 Docker Desktop WSL 통합을 켜고 Linux 파일 시스템에 저장소를 둔다. 호스트에 ROS 설치는 필요 없다.
 3. `./run.sh build`를 실행한다. Kit가 없으면 v1.0.0의 src만 가져와 커밋 `ba54c2ee161e48e629a60c9d158d4dceeaf6ad3c`과 비교한 뒤 팀 패치를 적용한다. 공유 링크나 다른 버전, 패치 충돌이 있으면 중단한다. 이때 기존 파일은 그대로 두고 새 작업 트리를 사용한다.
 4. `./run.sh test`와 `./run.sh sim --headless --verify`로 먼저 확인한다. 특히 새 PC에서는 다른 환경에서 만든 build, install, log 디렉터리를 복사하지 않는다.
@@ -16,17 +16,17 @@
 
 ## 보드 또는 다른 작업 트리
 
-보드 기본 이미지는 ARM64 Ubuntu 22.04와 ROS 2 Humble이다. 장치와 패키지는 [보드 안내](board-workflow.md)를 따른다. PC와 보드 사이에 Git 소스만 옮긴다. Git worktree의 `.git` 파일은 원래 저장소를 가리키므로 폴더만 복사하면 Git 명령이 실패한다. 검토 중인 로컬 브랜치를 다른 PC로 옮길 때는 새 이름의 전체 번들을 만들 수 있다.
+보드 기본 이미지는 ARM64 Ubuntu 22.04와 ROS 2 Humble이다. 장치와 패키지는 [보드 안내](board-workflow.md)를 따른다. PC와 보드 사이에 Git 소스만 옮긴다. Git worktree의 `.git` 파일은 원래 저장소를 가리키므로 폴더만 복사하면 Git 명령이 실패한다. `main`을 다른 PC로 옮길 때는 새 이름의 전체 번들을 만들 수 있다.
 
 ```bash
-git bundle create ../smh-review.bundle integration/sim-real
+git bundle create ../smh-review.bundle main
 git bundle verify ../smh-review.bundle
 ```
 
 대상에서 전송 파일의 SHA-256을 원본과 대조한 뒤 새 경로에 복제한다.
 
 ```bash
-git clone --branch integration/sim-real ./smh-review.bundle 2026-SMH-review
+git clone --branch main ./smh-review.bundle 2026-SMH-review
 cd 2026-SMH-review
 ./run.sh build
 ./run.sh test
