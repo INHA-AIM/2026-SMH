@@ -105,6 +105,10 @@ python3 tools/compare_replays.py --roundabout "$baseline_dir" "$candidate_dir"
 python3 tools/compare_replays.py --return-road "$baseline_dir" "$candidate_dir"
 ```
 
+비교표의 `dsteer`와 `ds_p95`는 연속한 두 표본 사이의 절대 조향 명령 변화량의 평균과 95백분위다. 양쪽 모두 추종 중인 쌍만 사용하며 `none`, `hold_previous`, `stop`을 건너뛰어 연결하지 않는다. 유효한 쌍이 없으면 `None`으로 표시한다. `ms_p50`과 `ms_p95`는 처리 시간(ms)이다.
+
+새 `summary.json`에는 `p95_abs_steer_delta`가 저장된다. 이전 결과는 비교할 때 `predicted.csv`에서 계산한다. 구간 비교는 해당 구간 안의 쌍만 사용한다. 값은 표본 간격의 영향을 받으므로 같은 시간축에서 경로 손실, 정지 횟수와 함께 해석한다.
+
 `--return-road`는 [복귀 구간](docs/return-windows.csv)을 세션 끝까지 평가한다. 원본 첫 프레임부터 생략 없이 재생해야 한다. `--roundabout`으로 같은 구간에 진입했는지 먼저 확인한다.
 
 ## D3-G 보드

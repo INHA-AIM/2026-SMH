@@ -6,9 +6,17 @@ from itertools import islice
 from pathlib import Path
 
 
-def time_axis(directory):
+def time_axis(directory, data):
     with (directory/'predicted.csv').open(newline='') as stream:
-        return [(int(row['frame']), int(row['stamp_ns'])) for row in csv.DictReader(stream)]
+        reader = csv.DictReader(stream)
+        if ('p95_abs_steer_delta' not in data and
+                {'path', 'steering'} <= set(reader.fieldnames or ())):
+            from replay_metrics import steer_delta_p95, tracking_pairs
+
+            # Compute the missing statistic without rewriting archived summaries.
+            reader = list(reader)
+            data['p95_abs_steer_delta'] = steer_delta_p95(tracking_pairs(reader))
+        return [(int(row['frame']), int(row['stamp_ns'])) for row in reader]
 
 
 def compare(directories):
@@ -16,7 +24,7 @@ def compare(directories):
     results = []
     for directory in directories:
         data = json.loads((directory/'summary.json').read_text())
-        axis = time_axis(directory)
+        axis = time_axis(directory, data)
         if not axis or len(axis) != data['frames']:
             raise ValueError(f'Incomplete frame list in {directory}')
         key = (data['session'], data['route'], data['stride'], axis)
@@ -146,13 +154,13 @@ def main():
         for d, r in zip(args.directories, results):
             print(f"{r['pass_frames']} / {r['matched_passes']} / {r['exit_frame']} / "
                   f"{r['arc_frames']}    {d.name}")
-    print('tracker  frames  lost  stop  flip   sat    dy(m)  dsteer    p50    p95  run')
+    print('tracker  frames  lost  stop  flip   sat    dy(m)  dsteer  ds_p95  ms_p50  ms_p95  run')
     for d, row in zip(args.directories, results):
         p50, p95 = row['step_ms_p50_p95']
         dy, ds = row['mean_abs_target_y_delta_m'], row['mean_abs_steer_delta']
         print(f"{row['tracker']:<8} {row['frames']:6} {row['lost']:5} {row['stops']:5} "
               f"{row['flips']:5} {row['saturated']:5} {str(dy):>8} {str(ds):>8} "
-              f"{p50:6.1f} {p95:6.1f}  {d.name}")
+              f"{str(row.get('p95_abs_steer_delta')):>8} {p50:7.1f} {p95:7.1f}  {d.name}")
 
 
 if __name__ == '__main__':

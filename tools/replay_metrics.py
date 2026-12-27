@@ -4,14 +4,27 @@ from collections import Counter
 import numpy as np
 
 
+def tracking(row):
+    return row['path'] not in ('none', 'hold_previous', 'stop')
+
+
+def tracking_pairs(rows):
+    # Pair before filtering so a stop or lost path never creates a steering jump.
+    return [(a, b) for a, b in zip(rows, rows[1:]) if tracking(a) and tracking(b)]
+
+
+def steer_delta_p95(pairs):
+    steps = [abs(float(b['steering']) - float(a['steering'])) for a, b in pairs]
+    return round(float(np.percentile(steps, 95)), 6) if steps else None
+
+
 def summarize(rows, trim):
-    valid = [r['path'] not in ('none', 'hold_previous', 'stop') for r in rows]
-    pairs = [(a, b) for i, (a, b) in enumerate(zip(rows, rows[1:])) if valid[i] and valid[i+1]]
+    pairs = tracking_pairs(rows)
     flips = 0
     last = 0
-    for ok, row in zip(valid, rows):
+    for row in rows:
         steering = row['steering'] - trim
-        if not ok:
+        if not tracking(row):
             last = 0
         elif abs(steering) > 0.03:
             flips += int(last * steering < 0)
@@ -33,6 +46,7 @@ def summarize(rows, trim):
         lost=sum(r['path'] in ('none', 'hold_previous') for r in rows),
         stops=sum(r['path'] == 'stop' for r in rows),
         mean_abs_target_y_delta_m=delta('target_y_m'), mean_abs_steer_delta=delta('steering'),
+        p95_abs_steer_delta=steer_delta_p95(pairs),
         flips=flips, flips_per_sec=round(flips/seconds, 4) if seconds else None,
         saturated=sum(abs(r['steering']) >= 0.99 for r in rows),
         step_ms_p50_p95=np.percentile([r['step_ms'] for r in rows], [50, 95]).round(3).tolist(),

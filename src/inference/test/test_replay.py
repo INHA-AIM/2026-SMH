@@ -84,6 +84,31 @@ def test_bad_segment_and_duplicate_alias(tmp_path):
         list(replay.records(bag))
 
 
+@pytest.mark.parametrize('gap', ['stop', 'none', 'hold_previous'])
+def test_steer_delta_percentile_excludes_breaks_and_reads_old_runs(tmp_path, gap):
+    from compare_replays import compare
+    from replay_metrics import summarize
+
+    rows = [dict(frame=i, stamp_ns=i*33000000, steering=value, path=gap if i == 2 else 'lane',
+                 target_y_m=0., step_ms=1., light='unknown', turn='unknown', fork=0)
+            for i, value in enumerate([0., .1, 1., -.8, -.5])]
+    metrics = summarize(rows, 0.)
+    assert metrics['valid_pairs'] == 2
+    assert metrics['mean_abs_steer_delta'] == .2
+    assert metrics['p95_abs_steer_delta'] == .29
+    assert summarize(rows[1:4], 0.)['p95_abs_steer_delta'] is None
+
+    summary = tmp_path/'summary.json'
+    old = json.dumps(dict(session='old', route='in', stride=1, frames=len(rows)))
+    summary.write_text(old)
+    with (tmp_path/'predicted.csv').open('w') as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    assert compare([tmp_path])[0]['p95_abs_steer_delta'] == metrics['p95_abs_steer_delta']
+    assert summary.read_text() == old
+
+
 def test_comparison_refuses_shifted_time_axis(tmp_path):
     from compare_replays import compare
     a, b = tmp_path/'a', tmp_path/'b'
@@ -146,6 +171,7 @@ def test_junction_labels_and_incomplete_runs(tmp_path):
             split_metrics(tmp_path, info)
         writer.writerow(rows[-1])
     metrics = split_metrics(tmp_path, info)
+    assert metrics['p95_abs_steer_delta'] == 0.
     assert (metrics['entry'], metrics['circle'], metrics['frames']) == (277, 380, 230)
     assert metrics['turn_frames'] == metrics['yellow_turn'] == 115
     with pytest.raises(ValueError, match='stride'):
